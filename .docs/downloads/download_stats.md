@@ -1,22 +1,22 @@
 # Download Statistics
 
-Last updated: 2026-11-29 09:43 UTC
+Last updated: 2026-11-30 10:54 UTC
 
-**Total installations: 407**
+**Total installations: 409**
 
 ![Download statistics trend](chart.svg)
 
 | Version | Installations |
 | --- | --- |
 | 2.9.0-beta1 | 1 |
-| 2.8.1 | 289 |
-| 2.8.0 | 12 |
+| 2.8.1 | 294 |
+| 2.8.0 | 10 |
 | 2.7.2 | 7 |
 | 2.7.2-beta1 | 1 |
 | 2.7.1 | 4 |
 | 2.7.0 | 8 |
 | 2.6.2 | 3 |
-| 2.6.1 | 30 |
+| 2.6.1 | 29 |
 | 2.6.0 | 2 |
 | 2.5.0 | 4 |
 | 2.3.1 | 1 |
