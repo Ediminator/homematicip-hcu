@@ -209,6 +209,62 @@ async def test_reconnect_refreshes_state_and_updates_entities(
     ]
 
 
+async def test_reconnect_ignores_removed_ha_bridge_devices_for_reload(
+    hass: HomeAssistant, plugin_entry: MockConfigEntry
+) -> None:
+    """Bridged devices removed while disconnected do not trigger a full reload."""
+    old = _state(["dev1"], [])
+    old["devices"]["hcu_bridge_1"] = {
+        "id": "hcu_bridge_1",
+        "label": "Beta Switch",
+        "pluginDeviceId": "ha.sw1",
+        "functionalChannels": {},
+    }
+    old["devices"]["ha.direct"] = {
+        "id": "ha.direct",
+        "label": "Direct Bridge",
+        "functionalChannels": {},
+    }
+    new = _state(["dev1"], [])
+    client = _reconnecting_client(old, new)
+    coordinator = HcuCoordinator(hass, client, plugin_entry)
+    coordinator._initial_state_loaded = True
+    coordinator.async_set_updated_data = MagicMock()
+
+    with patch.object(hass.config_entries, "async_schedule_reload") as schedule_reload:
+        await _run_listener(coordinator, hass)
+
+    schedule_reload.assert_not_called()
+    # Both the drop and the post-reconnect refresh ran without triggering reload.
+    assert coordinator.async_set_updated_data.call_args_list == [
+        call({"dev1", "hcu_bridge_1", "ha.direct", "home1"}),
+        call({"dev1", "hcu_bridge_1", "ha.direct", "home1"}),
+    ]
+
+
+async def test_reconnect_reloads_when_real_device_removed_alongside_bridge_device(
+    hass: HomeAssistant, plugin_entry: MockConfigEntry
+) -> None:
+    """Removing a real device alongside a bridged device still triggers reload."""
+    old = _state(["dev1", "dev2"], [])
+    old["devices"]["hcu_bridge_1"] = {
+        "id": "hcu_bridge_1",
+        "label": "Beta Switch",
+        "pluginDeviceId": "ha.sw1",
+        "functionalChannels": {},
+    }
+    new = _state(["dev1"], [])
+    client = _reconnecting_client(old, new)
+    coordinator = HcuCoordinator(hass, client, plugin_entry)
+    coordinator._initial_state_loaded = True
+    coordinator.async_set_updated_data = MagicMock()
+
+    with patch.object(hass.config_entries, "async_schedule_reload") as schedule_reload:
+        await _run_listener(coordinator, hass)
+
+    schedule_reload.assert_called_once_with(plugin_entry.entry_id)
+
+
 async def test_first_connect_does_not_refresh_state(
     hass: HomeAssistant, plugin_entry: MockConfigEntry
 ) -> None:

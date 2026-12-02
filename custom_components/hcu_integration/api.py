@@ -28,6 +28,7 @@ from .const import (
     AUTH_TYPE_PLUGIN,
     CONTROL_ERROR_UNKNOWN_DEVICE,
     ERROR_DEVICE_BUSY,
+    HA_DEVICE_ID_PREFIX,
     HCU_APP_WS_PORT,
     HCU_DEVICE_TYPES,
     HCU_PLUGIN_WS_PORT,
@@ -47,6 +48,7 @@ from .util import (
     compute_client_auth,
     create_unverified_ssl_context,
     extract_hcu_error_code,
+    is_ha_bridge_device,
 )
 
 if TYPE_CHECKING:
@@ -2058,9 +2060,19 @@ class HcuApiClient:
                     or (event.get("device") or {}).get("id")
                 )
                 if device_id:
-                    self._state.get("devices", {}).pop(device_id, None)
-                    result.excluded.add(device_id)
-                    _LOGGER.info("Device removed: %s", device_id)
+                    removed_device = self._state.get("devices", {}).pop(device_id, None)
+                    if (
+                        str(device_id).startswith(HA_DEVICE_ID_PREFIX)
+                        or is_ha_bridge_device(removed_device)
+                        or is_ha_bridge_device(event.get("device"))
+                    ):
+                        _LOGGER.debug(
+                            "Ignoring DEVICE_REMOVED for HA Entity Bridge device: %s",
+                            device_id,
+                        )
+                    else:
+                        result.excluded.add(device_id)
+                        _LOGGER.info("Device removed: %s", device_id)
                 else:
                     _LOGGER.warning("EXCLUSION event missing device ID")
                 continue
@@ -2112,8 +2124,11 @@ class HcuApiClient:
                 # Home data is always replaced completely
                 self._state["home"] = data
             elif existing_entity := self._state.get(data_key, {}).get(data_id):
-                # Detect reload-relevant changes before merging
-                if data_key == "devices":
+                # Detect reload-relevant changes before merging (skip our own
+                # HA Entity Bridge devices, which are never imported into HA).
+                if data_key == "devices" and not (
+                    is_ha_bridge_device(existing_entity) or is_ha_bridge_device(data)
+                ):
                     _RELOAD_DEVICE_FIELDS = {"label"}
                     _RELOAD_CHANNEL_FIELDS = {
                         "switchVisualization",

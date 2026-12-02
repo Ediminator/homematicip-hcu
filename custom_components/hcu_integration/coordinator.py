@@ -44,6 +44,7 @@ from .const import (
     DEVICE_CHANNEL_EVENT_TYPES,
     DOMAIN,
     EVENT_USER_MESSAGE_ACKNOWLEDGEMENT,
+    HA_DEVICE_ID_PREFIX,
     MSG_TYPE_USER_MESSAGE_ACK,
     SWITCHING_GROUP_TYPES,
     WEBSOCKET_CONNECT_TIMEOUT,
@@ -57,6 +58,7 @@ from .discovery import (
     async_discover_entities_for_group,
 )
 from .ha_entity_bridge import HaEntityBridge
+from .util import is_ha_bridge_device
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -760,12 +762,20 @@ class HcuCoordinator(DataUpdateCoordinator[set[str]]):
             self._handle_dynamic_inclusions(to_discover)
 
         removed = old_ids - new_ids
-        if removed and self.config_entry.options.get(
+        removed_for_reload = {
+            item_id
+            for item_id in removed
+            if not (
+                str(item_id).startswith(HA_DEVICE_ID_PREFIX)
+                or is_ha_bridge_device(old_devices.get(item_id))
+            )
+        }
+        if removed_for_reload and self.config_entry.options.get(
             CONF_AUTO_RELOAD_ON_DEVICE_CHANGE, DEFAULT_AUTO_RELOAD_ON_DEVICE_CHANGE
         ):
             _LOGGER.info(
                 "Devices removed while disconnected (%s) — reloading integration",
-                removed,
+                removed_for_reload,
             )
             self.hass.config_entries.async_schedule_reload(self.config_entry.entry_id)
             return

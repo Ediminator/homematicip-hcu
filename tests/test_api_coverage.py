@@ -1296,6 +1296,98 @@ def test_process_events_device_removed_and_group_removed(
     assert "grp2" not in api_client._state["groups"]
 
 
+def test_process_events_ignores_ha_bridge_device_removal_and_changes(
+    api_client: HcuApiClient,
+):
+    """Removing or updating HA Entity Bridge devices does not trigger reloads."""
+    api_client._state = {
+        "devices": {
+            "hcu_bridge_1": {
+                "id": "hcu_bridge_1",
+                "label": "Beta Switch",
+                "pluginDeviceId": "ha.sw1",
+                "functionalChannels": {"1": {"label": "Ch 1", "groups": []}},
+            },
+            "hcu_bridge_edit": {
+                "id": "hcu_bridge_edit",
+                "label": "Old Bridge Name",
+                "pluginDeviceId": "ha.sw4",
+                "functionalChannels": {"1": {"label": "Ch 1", "groups": []}},
+            },
+            "hcu_bridge_late_id": {
+                "id": "hcu_bridge_late_id",
+                "label": "Placeholder Name",
+                "functionalChannels": {},
+            },
+            "hue_dev": {
+                "id": "hue_dev",
+                "label": "Hue Lamp",
+                "pluginDeviceId": "hue.lamp1",
+                "functionalChannels": {"1": {"label": "Ch 1", "groups": []}},
+            },
+            "real_dev": {"id": "real_dev", "label": "Real Switch"},
+        },
+        "groups": {},
+    }
+
+    # Removal: bridged devices are popped from state but excluded from reload set.
+    removal_result = api_client.process_events(
+        {
+            "0": {"pushEventType": "DEVICE_REMOVED", "deviceId": "hcu_bridge_1"},
+            "1": {
+                "pushEventType": "DEVICE_REMOVED",
+                "device": {"id": "hcu_bridge_uncached", "pluginDeviceId": "ha.sw2"},
+            },
+            "2": {"pushEventType": "DEVICE_REMOVED", "deviceId": "ha.direct_id"},
+            "3": {"pushEventType": "DEVICE_REMOVED", "deviceId": "real_dev"},
+        }
+    )
+    assert "hcu_bridge_1" not in api_client._state["devices"]
+    assert "real_dev" not in api_client._state["devices"]
+    assert removal_result.excluded == {"real_dev"}
+
+    # Rename / channel update: partial update on bridged device merges state
+    # cleanly without requesting a reload or dynamic inclusion, while a
+    # third-party plugin device (Hue) still triggers reload_required.
+    change_result = api_client.process_events(
+        {
+            "0": {
+                "pushEventType": "DEVICE_CHANGED",
+                "device": {
+                    "id": "hcu_bridge_edit",
+                    "label": "Renamed In App",
+                    "functionalChannels": {
+                        "1": {"label": "Renamed Ch", "groups": ["grp1"]}
+                    },
+                },
+            },
+            "1": {
+                "pushEventType": "DEVICE_CHANGED",
+                "device": {
+                    "id": "hcu_bridge_late_id",
+                    "label": "Named Bridge",
+                    "pluginDeviceId": "ha.sw5",
+                },
+            },
+            "2": {
+                "pushEventType": "DEVICE_CHANGED",
+                "device": {"id": "hue_dev", "label": "Hue Lamp Renamed"},
+            },
+        }
+    )
+    assert api_client._state["devices"]["hcu_bridge_edit"]["label"] == "Renamed In App"
+    assert api_client._state["devices"]["hcu_bridge_late_id"]["label"] == "Named Bridge"
+    assert change_result.reload_required == {"hue_dev"}
+    assert "hcu_bridge_edit" not in change_result.included
+    assert "hcu_bridge_late_id" not in change_result.included
+
+    # Removing a third-party plugin device (Hue) still excludes normally.
+    hue_removal = api_client.process_events(
+        {"0": {"pushEventType": "DEVICE_REMOVED", "deviceId": "hue_dev"}}
+    )
+    assert hue_removal.excluded == {"hue_dev"}
+
+
 def test_process_events_missing_data_or_missing_id(
     api_client: HcuApiClient, caplog: pytest.LogCaptureFixture
 ):

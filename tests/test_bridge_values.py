@@ -44,6 +44,7 @@ from custom_components.hcu_integration.const import (
     HA_DEVICE_TYPE_HEAT_PUMP,
     HA_DEVICE_TYPE_LIGHT,
     HA_DEVICE_TYPE_OCCUPANCY_SENSOR,
+    HA_DEVICE_TYPE_PARTICULATE_MATTER_SENSOR,
     HA_DEVICE_TYPE_SWITCH,
     HA_DEVICE_TYPE_SWITCH_INPUT,
     HA_DEVICE_TYPE_THERMOSTAT,
@@ -60,6 +61,9 @@ from custom_components.hcu_integration.const import (
     HA_FEATURE_MOTION,
     HA_FEATURE_ON_OFF,
     HA_FEATURE_ON_TIME,
+    HA_FEATURE_PM1,
+    HA_FEATURE_PM10,
+    HA_FEATURE_PM25,
     HA_FEATURE_POWER,
     HA_FEATURE_PRESENCE_MODE,
     HA_FEATURE_RGB_COLOR,
@@ -775,7 +779,7 @@ def test_parse_finite_float(raw: Any, expected: float | None) -> None:
             "pm1",
             "2.1",
             {},
-            "particulateMassOne",
+            "particulateMassConcentrationOne",
             "particulateMassConcentrationOne",
             2.1,
             float,
@@ -784,7 +788,7 @@ def test_parse_finite_float(raw: Any, expected: float | None) -> None:
             "pm1",
             "-1",
             {},
-            "particulateMassOne",
+            "particulateMassConcentrationOne",
             "particulateMassConcentrationOne",
             0.0,
             float,
@@ -2824,3 +2828,52 @@ def test_heat_pump_and_window_covering_discover_and_status(
         {"type": "shutterDirection", "shutterDirection": "LIGHTER"},
         {"type": "maintenance", "unreach": False},
     ]
+
+
+def test_pm1_discover_and_status_use_connect_api_feature_type(
+    hass: HomeAssistant,
+) -> None:
+    """PM1 uses particulateMassConcentrationOne per Connect API 6.6.6 and HCU 1.8.10."""
+    pm_device = {
+        "id": "pm1",
+        "name": "Air Quality",
+        "type": HA_DEVICE_TYPE_PARTICULATE_MATTER_SENSOR,
+        "features": {
+            HA_FEATURE_PM1: "sensor.air_pm1",
+            HA_FEATURE_PM25: "sensor.air_pm25",
+            HA_FEATURE_PM10: "sensor.air_pm10",
+        },
+    }
+    bridge = HaEntityBridge(hass, [pm_device], AsyncMock(), PLUGIN_ID)
+
+    # Bare descriptors when entities have no state yet.
+    bare_discover = bridge.build_discover_devices()
+    assert bare_discover[0]["features"] == [
+        {"type": "particulateMassConcentrationOne"},
+        {"type": "particulateMassTwoPointFive"},
+        {"type": "particulateMassTen"},
+        {"type": "maintenance", "unreach": True},
+    ]
+
+    # Populated descriptors and status features once entities report values.
+    hass.states.async_set("sensor.air_pm1", "4.5")
+    hass.states.async_set("sensor.air_pm25", "12.0")
+    hass.states.async_set("sensor.air_pm10", "19.5")
+
+    expected_features = [
+        {
+            "type": "particulateMassConcentrationOne",
+            "particulateMassConcentrationOne": 4.5,
+        },
+        {
+            "type": "particulateMassTwoPointFive",
+            "particulateMassConcentrationTwoPointFive": 12.0,
+        },
+        {
+            "type": "particulateMassTen",
+            "particulateMassConcentrationTen": 19.5,
+        },
+        {"type": "maintenance", "unreach": False},
+    ]
+    assert bridge.build_discover_devices()[0]["features"] == expected_features
+    assert bridge.build_status_devices()[0]["features"] == expected_features

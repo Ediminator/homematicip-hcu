@@ -149,7 +149,10 @@ _DISCOVER_FEATURE: dict[str, dict[str, Any]] = {
     HA_FEATURE_SUNSHINE_DURATION: {"type": "sunshineDuration"},
     HA_FEATURE_POWER: {"type": "currentPower"},
     HA_FEATURE_ENERGY: {"type": "energyCounter"},
-    HA_FEATURE_PM1: {"type": "particulateMassOne"},
+    # Connect API 1.0.1 section 6.6.6 defines particulateMassConcentrationOne
+    # (section 6.7.19's example mistakenly uses particulateMassOne; HCU 1.8.10
+    # enforces the 6.6.6 enum value).
+    HA_FEATURE_PM1: {"type": "particulateMassConcentrationOne"},
     HA_FEATURE_PM25: {"type": "particulateMassTwoPointFive"},
     HA_FEATURE_PM10: {"type": "particulateMassTen"},
     # The Connect API has no separate "motion" feature — PresenceDetected is
@@ -373,7 +376,7 @@ _NUMERIC_FEATURES: dict[str, _NumericFeature] = {
     ),
     HA_FEATURE_CO2: _NumericFeature("co2", "co2", minimum=0.0),
     HA_FEATURE_PM1: _NumericFeature(
-        "particulateMassOne",
+        "particulateMassConcentrationOne",
         "particulateMassConcentrationOne",
         minimum=0.0,
     ),

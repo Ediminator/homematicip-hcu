@@ -21,6 +21,7 @@ from .const import (
     DEVICE_TYPE_PLUGIN_EXTERNAL,
     DOCS_URL_LOCK_PIN_CONFIG,
     DOMAIN,
+    HA_DEVICE_ID_PREFIX,
     HCU_ERROR_CODE_TRANSLATION_KEYS,
     HCU_ERROR_CODES_WITH_CODE_PLACEHOLDER,
     HCU_REASON_TRANSLATION_KEYS,
@@ -67,6 +68,13 @@ def normalize_sgtin(value: str) -> str:
 def is_valid_sgtin(value: str) -> bool:
     """Return True if a normalized SGTIN has 24 hexadecimal characters."""
     return _SGTIN_PATTERN.fullmatch(value) is not None
+
+
+def is_ha_bridge_device(device_data: Any) -> bool:
+    """Return True if an HCU device entry was created by our own HA Entity Bridge."""
+    return isinstance(device_data, dict) and str(
+        device_data.get("pluginDeviceId") or ""
+    ).startswith(HA_DEVICE_ID_PREFIX)
 
 
 def compute_client_auth(access_point_id: str) -> str:

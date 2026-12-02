@@ -8,17 +8,27 @@ from __future__ import annotations
 
 import asyncio
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 from uuid import UUID
 
-from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.const import (
+    CONF_HOST,
+    STATE_OFF,
+    STATE_ON,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+)
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.helpers import issue_registry as ir
 import pytest
-from pytest_homeassistant_custom_component.common import async_mock_service
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    async_mock_service,
+)
 
 from custom_components.hcu_integration.api import HcuApiClient
 from custom_components.hcu_integration.const import (
+    CONF_AUTO_RELOAD_ON_DEVICE_CHANGE,
     DOMAIN,
     HA_DEVICE_TYPE_FEATURES,
     HA_FEATURE_CONTACT_SENSOR,
@@ -37,6 +47,7 @@ from custom_components.hcu_integration.const import (
     HA_FEATURE_WINDOW,
     PLUGIN_ID,
 )
+from custom_components.hcu_integration.coordinator import HcuCoordinator
 from custom_components.hcu_integration.ha_entity_bridge import (
     _DISCOVER_FEATURE,
     HaEntityBridge,
@@ -1160,3 +1171,67 @@ async def test_send_status_event_connection_error_does_not_clobber_newer_state(
     assert [(m["type"], m["body"]) for m in delivered] == [
         ("STATUS_EVENT", {"deviceId": "ha.sw1", "features": expected_features}),
     ]
+
+
+async def test_exclusion_followed_by_app_ws_device_removed_keeps_excluded_without_reload(
+    hass: HomeAssistant,
+    api_client: HcuApiClient,
+    websocket: AsyncMock,
+    bridge: HaEntityBridge,
+) -> None:
+    """DualBridge DEVICE_REMOVED after EXCLUSION_EVENT does not reload or reset exclusion."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_HOST: "192.168.1.100"},
+        options={CONF_AUTO_RELOAD_ON_DEVICE_CHANGE: True},
+    )
+    entry.add_to_hass(hass)
+    coordinator = HcuCoordinator(hass, api_client, entry)
+    coordinator._initial_state_loaded = True
+    api_client._state = {
+        "devices": {
+            "3014BRIDGE1": {
+                "id": "3014BRIDGE1",
+                "label": "Garden Pump",
+                "pluginDeviceId": "ha.sw1",
+                "functionalChannels": {},
+            }
+        },
+        "groups": {},
+    }
+
+    bridge.build_discover_devices()
+    bridge.start_listening()
+    await hass.async_block_till_done()
+    websocket.send_json.reset_mock()
+
+    try:
+        # Step 1: Plugin WS delivers EXCLUSION_EVENT for ha.sw1.
+        bridge.handle_exclusion_event(["ha.sw1"])
+
+        # Step 2: App WS delivers DEVICE_REMOVED for the HCU-side mirror ID 5 ms later.
+        with patch.object(
+            hass.config_entries, "async_reload", AsyncMock()
+        ) as mock_reload:
+            coordinator._handle_event_message(
+                {
+                    "events": {
+                        "0": {
+                            "pushEventType": "DEVICE_REMOVED",
+                            "deviceId": "3014BRIDGE1",
+                        }
+                    }
+                }
+            )
+            await hass.async_block_till_done()
+
+        mock_reload.assert_not_called()
+        assert "3014BRIDGE1" not in api_client._state["devices"]
+        assert "ha.sw1" in bridge._excluded_hcu_ids
+
+        # Step 3: Subsequent HA switch toggles emit no STATUS_EVENT.
+        hass.states.async_set("switch.pump", STATE_OFF)
+        await hass.async_block_till_done()
+        assert _sent(websocket) == []
+    finally:
+        bridge.stop_listening()
