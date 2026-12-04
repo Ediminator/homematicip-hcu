@@ -93,6 +93,7 @@ The integration discovers switch channels, dimmers, colored lights, and notifica
 | `OPEN_COLLECTOR_CHANNEL_8` | `switch` | None | Open collector 8-channel module output. |
 | `DIMMER_CHANNEL` | `light` | `HcuConfigRampTime` (number) | Dimmer actuator supporting brightness control. |
 | `MULTI_MODE_INPUT_DIMMER_CHANNEL` | `light` | `HcuConfigRampTime` (number) | Multi-mode dimmer input channel. |
+| `UNIVERSAL_DIMMING_CHANNEL` | `light` | `HcuConfigRampTime` (number) | Universal dimming actuator channel (e.g., HmIP-UDI-PB2). |
 | `UNIVERSAL_LIGHT_CHANNEL` | `light` | `HcuConfigRampTime` (number) | Universal lighting channel. |
 | `NOTIFICATION_LIGHT_CHANNEL` | `light` | `HcuConfigRampTime` (number) | Notification light with color and signal support. |
 | `NOTIFICATION_MP3_SOUND_CHANNEL` | `light` | `HcuConfigRampTime` (number) | Combination light and MP3 acoustic signal channel. |
@@ -108,7 +109,7 @@ The integration discovers switch channels, dimmers, colored lights, and notifica
 ### Hardware examples
 - Plugs and switches: HmIP-PS, HmIP-PSM, HmIP-PSM-2
 - Wall and flush actuators: HmIP-BSM, HmIP-FSI16, HmIP-DRSI1
-- Dimmers: HmIP-BDT, HmIP-DRDI3
+- Dimmers: HmIP-BDT, HmIP-DRDI3, HmIP-UDI-PB2
 - Lighting and signals: HmIP-BSL, HmIP-MP3P
 
 ---

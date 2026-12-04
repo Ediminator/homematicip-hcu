@@ -1695,6 +1695,10 @@ HMIP_CHANNEL_TYPE_TO_ENTITY: dict[str, dict[str, Any] | None] = {
         "class": "HcuLight",
         "extra_entities": ["HcuConfigRampTime"],
     },
+    "UNIVERSAL_DIMMING_CHANNEL": {
+        "class": "HcuLight",
+        "extra_entities": ["HcuConfigRampTime"],
+    },
     "UNIVERSAL_LIGHT_CHANNEL": {
         "class": "HcuLight",
         "extra_entities": ["HcuConfigRampTime"],
@@ -2025,6 +2029,7 @@ LIGHT_ACTUATOR_CHANNEL_TYPES: frozenset[str] = frozenset(
         "DIMMER_CHANNEL",
         "MULTI_MODE_INPUT_DIMMER_CHANNEL",
         "RGBW_AUTOMATION_CHANNEL",
+        "UNIVERSAL_DIMMING_CHANNEL",
         "UNIVERSAL_LIGHT_CHANNEL",
         "NOTIFICATION_LIGHT_CHANNEL",
         "OPTICAL_SIGNAL_CHANNEL",
