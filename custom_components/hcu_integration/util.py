@@ -77,6 +77,74 @@ def is_ha_bridge_device(device_data: Any) -> bool:
     ).startswith(HA_DEVICE_ID_PREFIX)
 
 
+def is_ha_bridge_device_id(
+    device_id: Any,
+    devices: dict[str, Any] | None = None,
+    known_bridge_ids: set[str] | frozenset[str] = frozenset(),
+) -> bool:
+    """Return True if device_id belongs to our own HA Entity Bridge."""
+    if not isinstance(device_id, str):
+        return False
+    return (
+        device_id.startswith(HA_DEVICE_ID_PREFIX)
+        or device_id in known_bridge_ids
+        or (devices is not None and is_ha_bridge_device(devices.get(device_id)))
+    )
+
+
+def is_ha_bridge_only_group(
+    group_data: Any,
+    devices: dict[str, Any] | None = None,
+    known_bridge_ids: set[str] | frozenset[str] = frozenset(),
+) -> bool:
+    """Return True if group_data has channels and every channel belongs to an HA bridge device."""
+    if not isinstance(group_data, dict):
+        return False
+    channels = group_data.get("channels")
+    if not isinstance(channels, list) or not channels:
+        return False
+    return all(
+        isinstance(ch, dict)
+        and is_ha_bridge_device_id(ch.get("deviceId"), devices, known_bridge_ids)
+        for ch in channels
+    )
+
+
+def group_channels_diff_is_bridge_only(
+    old_channels: Any,
+    new_channels: Any,
+    devices: dict[str, Any] | None = None,
+    known_bridge_ids: set[str] | frozenset[str] = frozenset(),
+) -> bool:
+    """Return True if old_channels and new_channels differ only in HA bridge channels."""
+    if old_channels is None:
+        old_list: list[Any] = []
+    elif isinstance(old_channels, list):
+        old_list = old_channels
+    else:
+        return False
+    if not isinstance(new_channels, list):
+        return False
+
+    non_bridge_old = sorted(
+        json.dumps(ch, sort_keys=True, default=str)
+        for ch in old_list
+        if not (
+            isinstance(ch, dict)
+            and is_ha_bridge_device_id(ch.get("deviceId"), devices, known_bridge_ids)
+        )
+    )
+    non_bridge_new = sorted(
+        json.dumps(ch, sort_keys=True, default=str)
+        for ch in new_channels
+        if not (
+            isinstance(ch, dict)
+            and is_ha_bridge_device_id(ch.get("deviceId"), devices, known_bridge_ids)
+        )
+    )
+    return non_bridge_old == non_bridge_new
+
+
 def compute_client_auth(access_point_id: str) -> str:
     """Return the App User CLIENTAUTH header value for an SGTIN."""
     return (

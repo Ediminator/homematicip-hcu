@@ -1195,9 +1195,28 @@ async def test_exclusion_followed_by_app_ws_device_removed_keeps_excluded_withou
                 "label": "Garden Pump",
                 "pluginDeviceId": "ha.sw1",
                 "functionalChannels": {},
-            }
+            },
+            "3014REAL1": {
+                "id": "3014REAL1",
+                "label": "Real Wall Switch",
+                "functionalChannels": {},
+            },
         },
-        "groups": {},
+        "groups": {
+            "grp_room": {
+                "id": "grp_room",
+                "label": "Garden",
+                "channels": [
+                    {"deviceId": "3014REAL1", "channelIndex": 1},
+                    {"deviceId": "3014BRIDGE1", "channelIndex": 1},
+                ],
+            },
+            "grp_bridge_auto": {
+                "id": "grp_bridge_auto",
+                "label": "Garden Pump",
+                "channels": [{"deviceId": "3014BRIDGE1", "channelIndex": 1}],
+            },
+        },
     }
 
     bridge.build_discover_devices()
@@ -1209,10 +1228,44 @@ async def test_exclusion_followed_by_app_ws_device_removed_keeps_excluded_withou
         # Step 1: Plugin WS delivers EXCLUSION_EVENT for ha.sw1.
         bridge.handle_exclusion_event(["ha.sw1"])
 
-        # Step 2: App WS delivers DEVICE_REMOVED for the HCU-side mirror ID 5 ms later.
-        with patch.object(
-            hass.config_entries, "async_reload", AsyncMock()
-        ) as mock_reload:
+        # Step 2: App WS delivers DEVICE_REMOVED, room GROUP_CHANGED, and
+        # bridge-only GROUP_REMOVED in the same batch (as seen on HCU 1.8.10).
+        with (
+            patch.object(
+                hass.config_entries, "async_reload", AsyncMock()
+            ) as mock_reload,
+            patch.object(coordinator, "async_set_updated_data") as mock_update,
+        ):
+            coordinator._handle_event_message(
+                {
+                    "events": {
+                        "0": {
+                            "pushEventType": "DEVICE_REMOVED",
+                            "deviceId": "3014BRIDGE1",
+                        },
+                        "1": {
+                            "pushEventType": "GROUP_CHANGED",
+                            "group": {
+                                "id": "grp_room",
+                                "channels": [
+                                    {"deviceId": "3014REAL1", "channelIndex": 1}
+                                ],
+                            },
+                        },
+                        "2": {
+                            "pushEventType": "GROUP_REMOVED",
+                            "groupId": "grp_bridge_auto",
+                        },
+                    }
+                }
+            )
+            await hass.async_block_till_done()
+            # Removed bridge-only group is pushed to entities so any group
+            # entity marks itself unavailable rather than keeping stale state.
+            mock_update.assert_called_once_with({"grp_room", "grp_bridge_auto"})
+
+            # A bare duplicate bridge DEVICE_REMOVED produces no entity updates.
+            mock_update.reset_mock()
             coordinator._handle_event_message(
                 {
                     "events": {
@@ -1224,9 +1277,12 @@ async def test_exclusion_followed_by_app_ws_device_removed_keeps_excluded_withou
                 }
             )
             await hass.async_block_till_done()
+            mock_update.assert_not_called()
 
         mock_reload.assert_not_called()
+        assert coordinator._pending_device_reload_task is None
         assert "3014BRIDGE1" not in api_client._state["devices"]
+        assert "grp_bridge_auto" not in api_client._state["groups"]
         assert "ha.sw1" in bridge._excluded_hcu_ids
 
         # Step 3: Subsequent HA switch toggles emit no STATUS_EVENT.

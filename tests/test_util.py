@@ -343,3 +343,77 @@ class TestUtilHelperCoverage:
             "entity": "lock.1",
             "error": "fallback",
         }
+
+    def test_ha_bridge_device_and_group_helpers(self):
+        """Edge cases for HA Entity Bridge device and group classification helpers."""
+        from custom_components.hcu_integration.util import (
+            group_channels_diff_is_bridge_only,
+            is_ha_bridge_device,
+            is_ha_bridge_device_id,
+            is_ha_bridge_only_group,
+        )
+
+        devices = {
+            "b1": {"id": "b1", "pluginDeviceId": "ha.sw1"},
+            "r1": {"id": "r1", "label": "Real"},
+        }
+        assert is_ha_bridge_device(devices["b1"]) is True
+        assert is_ha_bridge_device(devices["r1"]) is False
+        assert is_ha_bridge_device(None) is False
+
+        assert is_ha_bridge_device_id(123, devices) is False
+        assert is_ha_bridge_device_id("ha.direct") is True
+        assert is_ha_bridge_device_id("b_popped", None, {"b_popped"}) is True
+        assert is_ha_bridge_device_id("b1", devices) is True
+        assert is_ha_bridge_device_id("r1", devices) is False
+
+        assert is_ha_bridge_only_group(None, devices) is False
+        assert is_ha_bridge_only_group({"channels": []}, devices) is False
+        assert is_ha_bridge_only_group({"channels": "bad"}, devices) is False
+        assert (
+            is_ha_bridge_only_group(
+                {"channels": [{"deviceId": "b1", "channelIndex": 1}]}, devices
+            )
+            is True
+        )
+        assert (
+            is_ha_bridge_only_group(
+                {"channels": [{"deviceId": "b1"}, {"deviceId": "r1"}]}, devices
+            )
+            is False
+        )
+
+        assert (
+            group_channels_diff_is_bridge_only(
+                None, [{"deviceId": "b1", "channelIndex": 1}], devices
+            )
+            is True
+        )
+        assert (
+            group_channels_diff_is_bridge_only(
+                "malformed", [{"deviceId": "b1"}], devices
+            )
+            is False
+        )
+        assert (
+            group_channels_diff_is_bridge_only(
+                [{"deviceId": "b1"}], "malformed", devices
+            )
+            is False
+        )
+        assert (
+            group_channels_diff_is_bridge_only(
+                [{"deviceId": "r1", "channelIndex": 1}, {"deviceId": "b1"}],
+                [{"deviceId": "r1", "channelIndex": 1}],
+                devices,
+            )
+            is True
+        )
+        assert (
+            group_channels_diff_is_bridge_only(
+                [{"deviceId": "r1", "channelIndex": 1}],
+                [{"deviceId": "r1", "channelIndex": 2}],
+                devices,
+            )
+            is False
+        )

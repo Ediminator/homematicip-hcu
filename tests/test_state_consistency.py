@@ -225,6 +225,11 @@ async def test_reconnect_ignores_removed_ha_bridge_devices_for_reload(
         "label": "Direct Bridge",
         "functionalChannels": {},
     }
+    old["groups"]["grp_bridge_only"] = {
+        "id": "grp_bridge_only",
+        "type": "EXTENDED_LINKED_SWITCHING",
+        "channels": [{"deviceId": "hcu_bridge_1", "channelIndex": 1}],
+    }
     new = _state(["dev1"], [])
     client = _reconnecting_client(old, new)
     coordinator = HcuCoordinator(hass, client, plugin_entry)
@@ -237,8 +242,84 @@ async def test_reconnect_ignores_removed_ha_bridge_devices_for_reload(
     schedule_reload.assert_not_called()
     # Both the drop and the post-reconnect refresh ran without triggering reload.
     assert coordinator.async_set_updated_data.call_args_list == [
-        call({"dev1", "hcu_bridge_1", "ha.direct", "home1"}),
-        call({"dev1", "hcu_bridge_1", "ha.direct", "home1"}),
+        call({"dev1", "hcu_bridge_1", "ha.direct", "grp_bridge_only", "home1"}),
+        call({"dev1", "hcu_bridge_1", "ha.direct", "grp_bridge_only", "home1"}),
+    ]
+
+
+async def test_reconnect_reloads_when_mixed_group_removed_while_offline(
+    hass: HomeAssistant, plugin_entry: MockConfigEntry
+) -> None:
+    """Removing a group containing a real device channel still triggers reload."""
+    old = _state(["dev1"], [])
+    old["devices"]["hcu_bridge_1"] = {
+        "id": "hcu_bridge_1",
+        "label": "Beta Switch",
+        "pluginDeviceId": "ha.sw1",
+        "functionalChannels": {},
+    }
+    old["groups"]["grp_mixed"] = {
+        "id": "grp_mixed",
+        "type": "SWITCHING",
+        "channels": [
+            {"deviceId": "dev1", "channelIndex": 1},
+            {"deviceId": "hcu_bridge_1", "channelIndex": 1},
+        ],
+    }
+    new = _state(["dev1"], [])
+    client = _reconnecting_client(old, new)
+    coordinator = HcuCoordinator(hass, client, plugin_entry)
+    coordinator._initial_state_loaded = True
+    coordinator.async_set_updated_data = MagicMock()
+
+    with patch.object(hass.config_entries, "async_schedule_reload") as schedule_reload:
+        await _run_listener(coordinator, hass)
+
+    schedule_reload.assert_called_once_with(plugin_entry.entry_id)
+
+
+async def test_reconnect_uses_tracked_bridge_ids_when_group_removed_during_drop(
+    hass: HomeAssistant, plugin_entry: MockConfigEntry
+) -> None:
+    """Reconnect uses tracked bridge device and group sets when events split across a drop."""
+    old = _state(["dev1"], [])
+    # Device was already popped live before the drop; its group was removed while offline.
+    old["groups"]["grp_orphaned_bridge"] = {
+        "id": "grp_orphaned_bridge",
+        "type": "EXTENDED_LINKED_SWITCHING",
+        "channels": [{"deviceId": "popped_bridge_dev", "channelIndex": 1}],
+    }
+    # Another bridge-only group was emptied before the drop and removed while offline.
+    old["groups"]["grp_emptied_bridge"] = {
+        "id": "grp_emptied_bridge",
+        "type": "EXTENDED_LINKED_SWITCHING",
+        "channels": [],
+    }
+    new = _state(["dev1"], [])
+    client = _reconnecting_client(old, new)
+    client.ha_bridge_device_ids = frozenset({"popped_bridge_dev"})
+    client.ha_bridge_only_group_ids = frozenset({"grp_emptied_bridge"})
+    orig_get_state = client.get_system_state
+
+    async def refresh_and_rebuild() -> dict:
+        result = await orig_get_state()
+        # Mirror _update_hcu_device_ids() rebuilding from the fresh snapshot,
+        # which drops groups that disappeared while offline.
+        client.ha_bridge_only_group_ids = frozenset()
+        return result
+
+    client.get_system_state = AsyncMock(side_effect=refresh_and_rebuild)
+    coordinator = HcuCoordinator(hass, client, plugin_entry)
+    coordinator._initial_state_loaded = True
+    coordinator.async_set_updated_data = MagicMock()
+
+    with patch.object(hass.config_entries, "async_schedule_reload") as schedule_reload:
+        await _run_listener(coordinator, hass)
+
+    schedule_reload.assert_not_called()
+    assert coordinator.async_set_updated_data.call_args_list == [
+        call({"dev1", "grp_orphaned_bridge", "grp_emptied_bridge", "home1"}),
+        call({"dev1", "grp_orphaned_bridge", "grp_emptied_bridge", "home1"}),
     ]
 
 

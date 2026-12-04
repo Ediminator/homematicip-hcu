@@ -28,7 +28,6 @@ from .const import (
     AUTH_TYPE_PLUGIN,
     CONTROL_ERROR_UNKNOWN_DEVICE,
     ERROR_DEVICE_BUSY,
-    HA_DEVICE_ID_PREFIX,
     HCU_APP_WS_PORT,
     HCU_DEVICE_TYPES,
     HCU_PLUGIN_WS_PORT,
@@ -48,7 +47,10 @@ from .util import (
     compute_client_auth,
     create_unverified_ssl_context,
     extract_hcu_error_code,
+    group_channels_diff_is_bridge_only,
     is_ha_bridge_device,
+    is_ha_bridge_device_id,
+    is_ha_bridge_only_group,
 )
 
 if TYPE_CHECKING:
@@ -189,6 +191,8 @@ class HcuApiClient:
         self._event_callback: Callable[[dict[str, Any]], None] | None = None
         self._hcu_device_ids: set[str] = set()
         self._primary_hcu_device_id: str | None = None
+        self._ha_bridge_device_ids: set[str] = set()
+        self._ha_bridge_only_group_ids: set[str] = set()
         self._plugin_ready_event: asyncio.Event = asyncio.Event()
         self._ha_entity_bridge: HaEntityBridge | None = None
         # Fire-and-forget handlers for plugin messages. The event loop only keeps
@@ -222,6 +226,16 @@ class HcuApiClient:
         """Return all device IDs that are part of the HCU hardware complex."""
         return self._hcu_device_ids
 
+    @property
+    def ha_bridge_device_ids(self) -> frozenset[str]:
+        """Return HCU-side device IDs known to belong to our own HA Entity Bridge."""
+        return frozenset(self._ha_bridge_device_ids)
+
+    @property
+    def ha_bridge_only_group_ids(self) -> frozenset[str]:
+        """Return group IDs known to contain only HA Entity Bridge channels."""
+        return frozenset(self._ha_bridge_only_group_ids)
+
     def _update_hcu_device_ids(self) -> None:
         """Identify devices representing the HCU to correctly associate entities."""
         access_point_id = (self.state.get("home") or {}).get("accessPointId")
@@ -254,6 +268,25 @@ class HcuApiClient:
         # actual HCU model types and excluding HAP/DRAP patterns, we ensure the true central controller
         # is always the primary device.
         devices = self.state.get("devices", {})
+        self._ha_bridge_device_ids.update(
+            device_id
+            for device_id, device_data in devices.items()
+            if is_ha_bridge_device(device_data)
+        )
+        groups = self.state.get("groups", {})
+        # Rebuild from the fresh snapshot so groups that became mixed while
+        # offline drop out, while retaining previously-known bridge-only groups
+        # that are temporarily empty before GROUP_REMOVED.
+        self._ha_bridge_only_group_ids = {
+            group_id
+            for group_id, group_data in groups.items()
+            if is_ha_bridge_only_group(group_data, devices, self._ha_bridge_device_ids)
+            or (
+                group_id in self._ha_bridge_only_group_ids
+                and isinstance(group_data, dict)
+                and group_data.get("channels") == []
+            )
+        }
 
         # Sort once and reuse to avoid redundant sorting operations
         sorted_hcu_ids = sorted(hcu_ids)
@@ -2035,7 +2068,26 @@ class HcuApiClient:
             for buffer in snapshot_buffers:
                 buffer.append(copy.deepcopy(events))
 
-        for event in _events_in_order(events):
+        known_bridge_ids = getattr(self, "_ha_bridge_device_ids", None)
+        if not isinstance(known_bridge_ids, set):
+            known_bridge_ids = set()
+        known_bridge_group_ids = getattr(self, "_ha_bridge_only_group_ids", None)
+        if not isinstance(known_bridge_group_ids, set):
+            known_bridge_group_ids = set()
+
+        ordered_events = _events_in_order(events)
+        # Pre-scan the batch so a GROUP_CHANGED arriving before DEVICE_ADDED
+        # in the same push batch already recognizes the bridged device ID.
+        for event in ordered_events:
+            if (
+                isinstance(event, dict)
+                and isinstance(dev_data := event.get("device"), dict)
+                and is_ha_bridge_device(dev_data)
+                and isinstance(dev_id := dev_data.get("id"), str)
+            ):
+                known_bridge_ids.add(dev_id)
+
+        for event in ordered_events:
             if not isinstance(event, dict):
                 _LOGGER.debug("Skipping non-dict event: %s", event)
                 continue
@@ -2062,10 +2114,11 @@ class HcuApiClient:
                 if device_id:
                     removed_device = self._state.get("devices", {}).pop(device_id, None)
                     if (
-                        str(device_id).startswith(HA_DEVICE_ID_PREFIX)
+                        is_ha_bridge_device_id(device_id, None, known_bridge_ids)
                         or is_ha_bridge_device(removed_device)
                         or is_ha_bridge_device(event.get("device"))
                     ):
+                        known_bridge_ids.add(str(device_id))
                         _LOGGER.debug(
                             "Ignoring DEVICE_REMOVED for HA Entity Bridge device: %s",
                             device_id,
@@ -2084,9 +2137,28 @@ class HcuApiClient:
                     or (event.get("group") or {}).get("id")
                 )
                 if group_id:
-                    self._state.get("groups", {}).pop(group_id, None)
-                    result.excluded.add(group_id)
-                    _LOGGER.info("Group removed: %s", group_id)
+                    removed_group = self._state.get("groups", {}).pop(group_id, None)
+                    devices = self._state.get("devices", {})
+                    if (
+                        group_id in known_bridge_group_ids
+                        or is_ha_bridge_only_group(
+                            removed_group, devices, known_bridge_ids
+                        )
+                        or is_ha_bridge_only_group(
+                            event.get("group"), devices, known_bridge_ids
+                        )
+                    ):
+                        known_bridge_group_ids.discard(group_id)
+                        # Notify any existing group entity so it becomes
+                        # unavailable instead of keeping stale state.
+                        result.updated.add(group_id)
+                        _LOGGER.debug(
+                            "Ignoring GROUP_REMOVED for HA Entity Bridge-only group: %s",
+                            group_id,
+                        )
+                    else:
+                        result.excluded.add(group_id)
+                        _LOGGER.info("Group removed: %s", group_id)
                 else:
                     _LOGGER.warning("GROUP_REMOVED missing group ID")
                 continue
@@ -2125,52 +2197,85 @@ class HcuApiClient:
                 self._state["home"] = data
             elif existing_entity := self._state.get(data_key, {}).get(data_id):
                 # Detect reload-relevant changes before merging (skip our own
-                # HA Entity Bridge devices, which are never imported into HA).
-                if data_key == "devices" and not (
-                    is_ha_bridge_device(existing_entity) or is_ha_bridge_device(data)
-                ):
-                    _RELOAD_DEVICE_FIELDS = {"label"}
-                    _RELOAD_CHANNEL_FIELDS = {
-                        "switchVisualization",
-                        "channelRole",
-                        "label",
-                        "blindModeActive",
-                    }
-                    for field in _RELOAD_DEVICE_FIELDS:
-                        if field in data and data.get(field) != existing_entity.get(
-                            field
-                        ):
-                            _LOGGER.debug(
-                                "Device %s field '%s' changed — marking for reload",
-                                data_id,
-                                field,
-                            )
-                            result.reload_required.add(data_id)
-                    incoming_channels = data.get("functionalChannels", {})
-                    existing_channels = existing_entity.get("functionalChannels", {})
-                    for ch_idx, ch_data in incoming_channels.items():
-                        existing_ch = existing_channels.get(ch_idx, {})
-                        if data_id not in result.reload_required:
-                            for field in _RELOAD_CHANNEL_FIELDS:
-                                if field in ch_data and ch_data.get(
-                                    field
-                                ) != existing_ch.get(field):
-                                    _LOGGER.debug(
-                                        "Device %s channel %s field '%s' changed — marking for reload",
-                                        data_id,
-                                        ch_idx,
-                                        field,
-                                    )
-                                    result.reload_required.add(data_id)
-                                    break
-                        if channel_newly_assigned(existing_ch, ch_data):
-                            channel_assigned_to_group = True
-                elif data_key == "groups":
+                # HA Entity Bridge devices and bridge-only group changes).
+                was_bridge_only_group = False
+                if data_key == "devices":
+                    if is_ha_bridge_device(existing_entity) or is_ha_bridge_device(
+                        data
+                    ):
+                        known_bridge_ids.add(data_id)
+                    else:
+                        _RELOAD_DEVICE_FIELDS = {"label"}
+                        _RELOAD_CHANNEL_FIELDS = {
+                            "switchVisualization",
+                            "channelRole",
+                            "label",
+                            "blindModeActive",
+                        }
+                        for field in _RELOAD_DEVICE_FIELDS:
+                            if field in data and data.get(field) != existing_entity.get(
+                                field
+                            ):
+                                _LOGGER.debug(
+                                    "Device %s field '%s' changed — marking for reload",
+                                    data_id,
+                                    field,
+                                )
+                                result.reload_required.add(data_id)
+                        incoming_channels = data.get("functionalChannels", {})
+                        existing_channels = existing_entity.get(
+                            "functionalChannels", {}
+                        )
+                        for ch_idx, ch_data in incoming_channels.items():
+                            existing_ch = existing_channels.get(ch_idx, {})
+                            if data_id not in result.reload_required:
+                                for field in _RELOAD_CHANNEL_FIELDS:
+                                    if field in ch_data and ch_data.get(
+                                        field
+                                    ) != existing_ch.get(field):
+                                        _LOGGER.debug(
+                                            "Device %s channel %s field '%s' changed — marking for reload",
+                                            data_id,
+                                            ch_idx,
+                                            field,
+                                        )
+                                        result.reload_required.add(data_id)
+                                        break
+                            if channel_newly_assigned(existing_ch, ch_data):
+                                channel_assigned_to_group = True
+                else:  # data_key == "groups"
+                    devices = self._state.get("devices", {})
+                    was_bridge_only_group = (
+                        data_id in known_bridge_group_ids
+                        or is_ha_bridge_only_group(
+                            existing_entity, devices, known_bridge_ids
+                        )
+                    )
                     _RELOAD_GROUP_FIELDS = {"label", "channels"}
                     for field in _RELOAD_GROUP_FIELDS:
                         if field in data and data.get(field) != existing_entity.get(
                             field
                         ):
+                            if (
+                                field == "channels"
+                                and group_channels_diff_is_bridge_only(
+                                    existing_entity.get("channels"),
+                                    data.get("channels"),
+                                    devices,
+                                    known_bridge_ids,
+                                )
+                            ):
+                                _LOGGER.debug(
+                                    "Ignoring GROUP_CHANGED channels update for HA Entity Bridge channels on group %s",
+                                    data_id,
+                                )
+                                continue
+                            if field == "label" and was_bridge_only_group:
+                                _LOGGER.debug(
+                                    "Ignoring GROUP_CHANGED label update for HA Entity Bridge-only group %s",
+                                    data_id,
+                                )
+                                continue
                             _LOGGER.debug(
                                 "Group %s field '%s' changed — marking for reload",
                                 data_id,
@@ -2190,8 +2295,42 @@ class HcuApiClient:
                             ).update(ch_data)
                     else:
                         existing_entity[key] = value
+
+                if data_key == "groups":
+                    devices = self._state.get("devices", {})
+                    if is_ha_bridge_only_group(
+                        existing_entity, devices, known_bridge_ids
+                    ) or (
+                        was_bridge_only_group and existing_entity.get("channels") == []
+                    ):
+                        known_bridge_group_ids.add(data_id)
+                    else:
+                        known_bridge_group_ids.discard(data_id)
             else:
+                if (
+                    data_key == "devices"
+                    and event_type == "DEVICE_CHANGED"
+                    and data_id in known_bridge_ids
+                    and not is_ha_bridge_device(data)
+                ):
+                    _LOGGER.debug(
+                        "Ignoring late DEVICE_CHANGED for removed HA Entity Bridge device: %s",
+                        data_id,
+                    )
+                    continue
                 self._state.setdefault(data_key, {})[data_id] = data
+                if data_key == "devices":
+                    if is_ha_bridge_device(data):
+                        known_bridge_ids.add(data_id)
+                    else:
+                        known_bridge_ids.discard(data_id)
+                else:  # data_key == "groups"
+                    if is_ha_bridge_only_group(
+                        data, self._state.get("devices", {}), known_bridge_ids
+                    ):
+                        known_bridge_group_ids.add(data_id)
+                    else:
+                        known_bridge_group_ids.discard(data_id)
                 result.included.add(data_id)
 
             if channel_assigned_to_group:
