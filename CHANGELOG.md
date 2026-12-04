@@ -2,6 +2,36 @@
 
 All notable changes to the Homematic IP Local (HCU) integration will be documented in this file.
 
+## 2.9.0 - 2026-12-04
+
+### ⚠️ Changes (Alpha HA Entity Bridge)
+
+- **Automatic sensor unit conversion (#555):** bridged sensors reporting in non-default units (for example °F, m/s, mph, kW, Wh, MWh, inches, miles, or seconds/minutes for sunshine duration) now convert automatically to the Connect API target units (°C, km/h, W, kWh, mm, km, integer hours). See `BREAKINGCHANGES.md`.
+- **Shading percentage polarity and scaling (#555):** `WINDOW_COVERING` number entities using `%` or a maximum greater than `1.01` now scale and invert Home Assistant percentages (`100` = open, `0` = closed) to Connect API levels (`0.0` = open, `1.0` = closed). Direct `0..1.01` number entities keep their scale unchanged. See `BREAKINGCHANGES.md`.
+- **`ENERGY_METER` requires `power` (#555):** new and edited `ENERGY_METER` bridged devices now require a `power` (`CurrentPower`) entity per Connect API 6.6.5. Legacy saved devices missing a required feature are skipped from `DISCOVER_RESPONSE` with a one-time warning instead of risking rejection of the whole discovery payload, and remain editable in the options flow. See `BREAKINGCHANGES.md`.
+
+### ✨ Improvements
+
+- **HCU control for thermostats, window coverings, and heat pumps (#556, #564):** the HA Entity Bridge now handles `CONTROL_REQUEST` commands for `THERMOSTAT` (`setPointTemperature`), `WINDOW_COVERING` (`shutterLevel`, `slatsLevel`), and `HEAT_PUMP` (`climateOperationMode`, `presenceMode`, `heatingTemperatureOffset`, `coolingTemperatureOffset`, `hotWaterBoost`), and marks all three types as controllable. On HCU firmware `1.8.10`, thermostat and window covering controls work live in the Homematic IP app, while plugin heat pumps are accepted for discovery and status display (the app does not yet show interactive controls for them).
+- **Direct `climate`, `cover`, and `input_select` entity support (#556):** you can now pick `climate` entities directly for thermostat target temperature, actual temperature, and humidity, `cover` entities directly for shutter and slat levels (with open/close fallback for covers without position control), and `input_select` entities for operation and presence modes alongside existing `number`, `input_number`, `select`, `switch`, and `input_boolean` helpers.
+- **Complete bridge form help texts and updated documentation (#557, #564):** added English and German `data_description` help texts for every field in *Edit HA Entity Device* and *Remove HA Entity Devices*, updated *Add HA Entity Device* descriptions for unit conversions, enum values, and controllable features, documented HCU `1.8.10` `HEAT_PUMP` app behavior and permanent exclusion steps, and clarified that `HmIP-WRCR` is a battery-powered rotary wall transmitter rather than an internal-relay actuator (#184).
+
+### 🐛 Fixes
+
+- **Inclusion, exclusion, and automatic unreachable state (#554):**
+  - `INCLUSION_EVENT` now answers with a single unsolicited `STATUS_RESPONSE` carrying current states for all known included devices so newly included or restarted bridged devices report accurately right away.
+  - `EXCLUSION_EVENT` removes excluded devices from active status reporting and clears stale repair issues until re-included, while keeping pending `onTime` auto-off timers running fail-safe.
+  - `maintenance` is declared on every bridged device and `maintenance.unreach` automatically flips to `true` while required entities are unavailable or missing, then clears to `false` on recovery.
+- **PM1 feature type accepted by HCU `1.8.10` (#564):** changed `HA_FEATURE_PM1` from `particulateMassOne` (the typo in Connect API 1.0.1 section 6.7.19's example) to `particulateMassConcentrationOne` (section 6.6.6), fixing `DISCOVER_RESPONSE` rejections whenever a PM1 sensor was bridged.
+- **Skip spurious reloads on HA Entity Bridge device and group events (#564):** in DualBridge and App User modes, assigning, renaming, or removing a bridged virtual device in the Homematic IP app no longer triggers an integration reload on the follow-up `DEVICE_REMOVED`, `DEVICE_CHANGED`, room `GROUP_CHANGED` (bridge-only channel updates), bridge-only `GROUP_REMOVED`, or reconnect removal diff, keeping `_excluded_hcu_ids` intact while real and mixed device/group changes still reload as before.
+- **Special values, range clamping, enums, `ColorTemperature` bounds, and `NaN` safety (#555):**
+  - Handles Connect API special control values cleanly: `dimming` `1.01` (ignore) and `1.005` (restore last brightness, including separate `on_off` + `brightness` entities), `colorTemperature` `10050`/`10100` (no-op) and `10150`/`10200` (`FEATURE_NOT_SUPPORTED`), and `color` `360`/`361` hue and `1.005`/`1.01` saturation.
+  - Clamps sensor and target values to Connect API ranges, validates enum values case-insensitively (`AUTO`/`COOLING`/`HEATING`, `AWAY`/`DEFAULT`/`HOME`/`NORMAL`/`VACATION`, `DARKER`/`LIGHTER`), exposes `minimalColorTemperature` and `maximumColorTemperature` on color-temperature lights, wraps hue via `% 360` in both the bridge and native HCU lights, and drops booleans and non-finite floats (`NaN`/`inf`) safely.
+
+### 🔧 Technical Improvements
+
+- **Expanded HA Entity Bridge test suite and updated linter (#554, #555, #556, #557, #560, #561, #564):** expanded the test suite to `3,188` passing tests (`0` missed statements, `99.29%` combined statement and branch coverage) covering live-verified HCU `1.8.10` DualBridge bridge flows, and updated `ruff` to `0.17.6`.
+
 ## 2.8.1 - 2026-11-19
 
 ### 🐛 Fixes
