@@ -222,7 +222,7 @@ def test_feature_value_sensors_and_meters() -> None:
         "in": 1500.5,
     }
     assert _feature_value(HA_FEATURE_PM1, _make_state("2.1")) == {
-        "type": "particulateMassOne",
+        "type": "particulateMassConcentrationOne",
         "particulateMassConcentrationOne": 2.1,
     }
     assert _feature_value(HA_FEATURE_PM25, _make_state("8.5")) == {

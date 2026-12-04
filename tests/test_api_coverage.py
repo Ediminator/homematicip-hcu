@@ -1296,6 +1296,457 @@ def test_process_events_device_removed_and_group_removed(
     assert "grp2" not in api_client._state["groups"]
 
 
+def test_process_events_ignores_ha_bridge_device_removal_and_changes(
+    api_client: HcuApiClient,
+):
+    """Removing or updating HA Entity Bridge devices does not trigger reloads."""
+    api_client._state = {
+        "devices": {
+            "hcu_bridge_1": {
+                "id": "hcu_bridge_1",
+                "label": "Beta Switch",
+                "pluginDeviceId": "ha.sw1",
+                "functionalChannels": {"1": {"label": "Ch 1", "groups": []}},
+            },
+            "hcu_bridge_edit": {
+                "id": "hcu_bridge_edit",
+                "label": "Old Bridge Name",
+                "pluginDeviceId": "ha.sw4",
+                "functionalChannels": {"1": {"label": "Ch 1", "groups": []}},
+            },
+            "hcu_bridge_late_id": {
+                "id": "hcu_bridge_late_id",
+                "label": "Placeholder Name",
+                "functionalChannels": {},
+            },
+            "hue_dev": {
+                "id": "hue_dev",
+                "label": "Hue Lamp",
+                "pluginDeviceId": "hue.lamp1",
+                "functionalChannels": {"1": {"label": "Ch 1", "groups": []}},
+            },
+            "real_dev": {"id": "real_dev", "label": "Real Switch"},
+        },
+        "groups": {},
+    }
+
+    # Removal: bridged devices are popped from state but excluded from reload set.
+    removal_result = api_client.process_events(
+        {
+            "0": {"pushEventType": "DEVICE_REMOVED", "deviceId": "hcu_bridge_1"},
+            "1": {
+                "pushEventType": "DEVICE_REMOVED",
+                "device": {"id": "hcu_bridge_uncached", "pluginDeviceId": "ha.sw2"},
+            },
+            "2": {"pushEventType": "DEVICE_REMOVED", "deviceId": "ha.direct_id"},
+            "3": {"pushEventType": "DEVICE_REMOVED", "deviceId": "real_dev"},
+        }
+    )
+    assert "hcu_bridge_1" not in api_client._state["devices"]
+    assert "real_dev" not in api_client._state["devices"]
+    assert removal_result.excluded == {"real_dev"}
+
+    # Rename / channel update: partial update on bridged device merges state
+    # cleanly without requesting a reload or dynamic inclusion, while a
+    # third-party plugin device (Hue) still triggers reload_required.
+    change_result = api_client.process_events(
+        {
+            "0": {
+                "pushEventType": "DEVICE_CHANGED",
+                "device": {
+                    "id": "hcu_bridge_edit",
+                    "label": "Renamed In App",
+                    "functionalChannels": {
+                        "1": {"label": "Renamed Ch", "groups": ["grp1"]}
+                    },
+                },
+            },
+            "1": {
+                "pushEventType": "DEVICE_CHANGED",
+                "device": {
+                    "id": "hcu_bridge_late_id",
+                    "label": "Named Bridge",
+                    "pluginDeviceId": "ha.sw5",
+                },
+            },
+            "2": {
+                "pushEventType": "DEVICE_CHANGED",
+                "device": {"id": "hue_dev", "label": "Hue Lamp Renamed"},
+            },
+        }
+    )
+    assert api_client._state["devices"]["hcu_bridge_edit"]["label"] == "Renamed In App"
+    assert api_client._state["devices"]["hcu_bridge_late_id"]["label"] == "Named Bridge"
+    assert change_result.reload_required == {"hue_dev"}
+    assert "hcu_bridge_edit" not in change_result.included
+    assert "hcu_bridge_late_id" not in change_result.included
+
+    # Removing a third-party plugin device (Hue) still excludes normally.
+    hue_removal = api_client.process_events(
+        {"0": {"pushEventType": "DEVICE_REMOVED", "deviceId": "hue_dev"}}
+    )
+    assert hue_removal.excluded == {"hue_dev"}
+
+
+def test_process_events_ignores_bridge_group_removal_and_channel_changes(
+    api_client: HcuApiClient,
+):
+    """Same-batch, cross-frame, and pre-scanned bridge group events skip reloads."""
+    api_client._state = {
+        "devices": {
+            "bridge_sw1": {
+                "id": "bridge_sw1",
+                "label": "PR564 Switch",
+                "pluginDeviceId": "ha.sw1",
+            },
+            "bridge_sw2": {
+                "id": "bridge_sw2",
+                "label": "Cross-Frame Switch",
+                "pluginDeviceId": "ha.sw2",
+            },
+            "real_dev1": {"id": "real_dev1", "label": "Wall Switch 1"},
+            "real_dev2": {"id": "real_dev2", "label": "Wall Switch 2"},
+        },
+        "groups": {
+            "grp_room": {
+                "id": "grp_room",
+                "label": "Living Room",
+                "channels": [
+                    {"deviceId": "real_dev1", "channelIndex": 1},
+                    {"deviceId": "real_dev2", "channelIndex": 1},
+                    {"deviceId": "bridge_sw1", "channelIndex": 1},
+                ],
+            },
+            "grp_bridge_auto": {
+                "id": "grp_bridge_auto",
+                "label": "PR564 Switch",
+                "channels": [{"deviceId": "bridge_sw1", "channelIndex": 1}],
+            },
+            "grp_cross_frame": {
+                "id": "grp_cross_frame",
+                "label": "Cross Frame",
+                "channels": [{"deviceId": "bridge_sw2", "channelIndex": 1}],
+            },
+            "grp_room_no_channels": {"id": "grp_room_no_channels", "label": "New Room"},
+        },
+    }
+
+    # Exact HCU 1.8.10 DualBridge exclusion batch:
+    # DEVICE_REMOVED -> GROUP_CHANGED (reordered real channels) -> GROUP_REMOVED.
+    same_batch = api_client.process_events(
+        {
+            "0": {"pushEventType": "DEVICE_REMOVED", "deviceId": "bridge_sw1"},
+            "1": {
+                "pushEventType": "GROUP_CHANGED",
+                "group": {
+                    "id": "grp_room",
+                    "channels": [
+                        {"deviceId": "real_dev2", "channelIndex": 1},
+                        {"deviceId": "real_dev1", "channelIndex": 1},
+                    ],
+                },
+            },
+            "2": {"pushEventType": "GROUP_REMOVED", "groupId": "grp_bridge_auto"},
+        }
+    )
+    assert same_batch.excluded == set()
+    assert same_batch.reload_required == set()
+    # Removed bridge-only group is added to updated so any HA group entity
+    # marks itself unavailable rather than keeping stale state.
+    assert "grp_bridge_auto" in same_batch.updated
+    assert "bridge_sw1" not in api_client._state["devices"]
+    assert "grp_bridge_auto" not in api_client._state["groups"]
+    assert len(api_client._state["groups"]["grp_room"]["channels"]) == 2
+
+    # Duplicate DEVICE_REMOVED for an already-popped bridge device stays ignored.
+    assert (
+        api_client.process_events(
+            {"0": {"pushEventType": "DEVICE_REMOVED", "deviceId": "bridge_sw1"}}
+        ).excluded
+        == set()
+    )
+
+    # Cross-frame: DEVICE_REMOVED in frame 1, GROUP_REMOVED in frame 2.
+    assert (
+        api_client.process_events(
+            {"0": {"pushEventType": "DEVICE_REMOVED", "deviceId": "bridge_sw2"}}
+        ).excluded
+        == set()
+    )
+    frame2 = api_client.process_events(
+        {"0": {"pushEventType": "GROUP_REMOVED", "groupId": "grp_cross_frame"}}
+    )
+    assert frame2.excluded == set()
+    assert "grp_cross_frame" in frame2.updated
+
+    # Pre-scan: GROUP_CHANGED arriving BEFORE DEVICE_ADDED in the same batch
+    # already recognizes the new bridged device and does not mark reload_required.
+    out_of_order_inclusion = api_client.process_events(
+        {
+            "0": {
+                "pushEventType": "GROUP_CHANGED",
+                "group": {
+                    "id": "grp_room_no_channels",
+                    "channels": [{"deviceId": "bridge_sw_new", "channelIndex": 1}],
+                },
+            },
+            "1": {
+                "pushEventType": "DEVICE_ADDED",
+                "device": {
+                    "id": "bridge_sw_new",
+                    "label": "New Bridge",
+                    "pluginDeviceId": "ha.new1",
+                },
+            },
+            "2": {
+                "pushEventType": "GROUP_REMOVED",
+                "group": {
+                    "id": "grp_uncached_bridge",
+                    "channels": [{"deviceId": "bridge_sw_new", "channelIndex": 1}],
+                },
+            },
+        }
+    )
+    assert out_of_order_inclusion.excluded == set()
+    assert out_of_order_inclusion.reload_required == set()
+    assert "grp_uncached_bridge" in out_of_order_inclusion.updated
+
+
+def test_process_events_tracks_emptied_and_renamed_bridge_only_groups(
+    api_client: HcuApiClient,
+):
+    """A bridge-only group added dynamically stays tracked when emptied, renamed, and removed."""
+    api_client._state = {"devices": {}, "groups": {}}
+
+    # Add bridged device + bridge-only group dynamically via GROUP_ADDED.
+    added = api_client.process_events(
+        {
+            "0": {
+                "pushEventType": "DEVICE_ADDED",
+                "device": {
+                    "id": "bridge_dyn",
+                    "label": "Dyn Bridge",
+                    "pluginDeviceId": "ha.dyn1",
+                },
+            },
+            "1": {
+                "pushEventType": "GROUP_ADDED",
+                "group": {
+                    "id": "grp_dyn_bridge",
+                    "label": "Dyn Bridge",
+                    "channels": [{"deviceId": "bridge_dyn", "channelIndex": 1}],
+                },
+            },
+        }
+    )
+    assert "bridge_dyn" in api_client.ha_bridge_device_ids
+    assert "grp_dyn_bridge" in api_client.ha_bridge_only_group_ids
+    assert added.reload_required == set()
+
+    # Empty its channels first, then rename the emptied group, then remove it.
+    emptied_and_removed = api_client.process_events(
+        {
+            "0": {"pushEventType": "DEVICE_REMOVED", "deviceId": "bridge_dyn"},
+            "1": {
+                "pushEventType": "GROUP_CHANGED",
+                "group": {"id": "grp_dyn_bridge", "channels": []},
+            },
+            "2": {
+                "pushEventType": "GROUP_CHANGED",
+                "group": {"id": "grp_dyn_bridge", "label": "Renamed After Empty"},
+            },
+            "3": {"pushEventType": "GROUP_REMOVED", "groupId": "grp_dyn_bridge"},
+        }
+    )
+    assert emptied_and_removed.excluded == set()
+    assert emptied_and_removed.reload_required == set()
+    assert "grp_dyn_bridge" in emptied_and_removed.updated
+    assert "grp_dyn_bridge" not in api_client.ha_bridge_only_group_ids
+
+
+def test_process_events_ignores_late_partial_device_changed_for_popped_bridge(
+    api_client: HcuApiClient,
+):
+    """A late partial DEVICE_CHANGED after DEVICE_REMOVED must not resurrect a bridge device."""
+    api_client._state = {
+        "devices": {
+            "bridge_pop": {
+                "id": "bridge_pop",
+                "label": "Popped Bridge",
+                "pluginDeviceId": "ha.pop1",
+            }
+        },
+        "groups": {
+            "grp_pop": {
+                "id": "grp_pop",
+                "channels": [{"deviceId": "bridge_pop", "channelIndex": 1}],
+            }
+        },
+    }
+    api_client.process_events(
+        {"0": {"pushEventType": "DEVICE_REMOVED", "deviceId": "bridge_pop"}}
+    )
+
+    late_change = api_client.process_events(
+        {
+            "0": {
+                "pushEventType": "DEVICE_CHANGED",
+                "device": {"id": "bridge_pop", "label": "Late Partial"},
+            }
+        }
+    )
+    assert "bridge_pop" not in api_client._state["devices"]
+    assert late_change.included == set()
+    assert "bridge_pop" in api_client.ha_bridge_device_ids
+
+    # Subsequent GROUP_REMOVED still recognizes bridge_pop as a bridged device.
+    grp_rm = api_client.process_events(
+        {"0": {"pushEventType": "GROUP_REMOVED", "groupId": "grp_pop"}}
+    )
+    assert grp_rm.excluded == set()
+
+    # A first-time full DEVICE_CHANGED for a new bridge device still enters state
+    # (pre-scan seeds known_bridge_ids, but the full payload is not a late partial).
+    first_full = api_client.process_events(
+        {
+            "0": {
+                "pushEventType": "DEVICE_CHANGED",
+                "device": {
+                    "id": "bridge_first_change",
+                    "label": "New Bridge Via Change",
+                    "pluginDeviceId": "ha.first_change",
+                },
+            }
+        }
+    )
+    assert "bridge_first_change" in api_client._state["devices"]
+    assert "bridge_first_change" in first_full.included
+    assert "bridge_first_change" in api_client.ha_bridge_device_ids
+
+
+def test_process_events_reloads_on_real_and_mixed_group_changes_and_snapshot_rebuild(
+    api_client: HcuApiClient,
+):
+    """Real/mixed group changes reload, and snapshot rebuild drops newly mixed groups."""
+    api_client._state = {
+        "devices": {
+            "bridge_sw": {"id": "bridge_sw", "pluginDeviceId": "ha.sw"},
+            "real_dev1": {"id": "real_dev1", "label": "Real 1"},
+            "real_dev2": {"id": "real_dev2", "label": "Real 2"},
+        },
+        "groups": {
+            "grp_room": {
+                "id": "grp_room",
+                "label": "Living Room",
+                "channels": [
+                    {"deviceId": "real_dev1", "channelIndex": 1},
+                    {"deviceId": "real_dev2", "channelIndex": 1},
+                ],
+            },
+            "grp_real_only": {
+                "id": "grp_real_only",
+                "label": "Real Group",
+                "channels": [{"deviceId": "real_dev1", "channelIndex": 1}],
+            },
+            "grp_mixed": {
+                "id": "grp_mixed",
+                "label": "Mixed Group",
+                "channels": [
+                    {"deviceId": "real_dev1", "channelIndex": 1},
+                    {"deviceId": "bridge_sw", "channelIndex": 1},
+                ],
+            },
+            "grp_empty_real": {
+                "id": "grp_empty_real",
+                "label": "Empty Real Group",
+                "channels": [],
+            },
+            "grp_was_bridge": {
+                "id": "grp_was_bridge",
+                "label": "Was Bridge",
+                "channels": [{"deviceId": "bridge_sw", "channelIndex": 1}],
+            },
+        },
+        "home": {"id": "home1"},
+    }
+
+    real_changes = api_client.process_events(
+        {
+            "0": {
+                "pushEventType": "GROUP_CHANGED",
+                "group": {
+                    "id": "grp_room",
+                    "channels": [{"deviceId": "real_dev1", "channelIndex": 1}],
+                },
+            },
+            "1": {
+                "pushEventType": "GROUP_CHANGED",
+                "group": {"id": "grp_real_only", "label": "Renamed Real Room"},
+            },
+            "2": {
+                "pushEventType": "GROUP_CHANGED",
+                "group": {"id": "grp_real_only", "channels": None},
+            },
+            "3": {"pushEventType": "GROUP_REMOVED", "groupId": "grp_mixed"},
+            "4": {"pushEventType": "GROUP_REMOVED", "groupId": "grp_empty_real"},
+        }
+    )
+    assert real_changes.reload_required == {"grp_room", "grp_real_only"}
+    assert real_changes.excluded == {"grp_mixed", "grp_empty_real"}
+
+    # Bridge-only group transitioning to mixed loses bridge-only status and reloads.
+    become_mixed = api_client.process_events(
+        {
+            "0": {
+                "pushEventType": "GROUP_CHANGED",
+                "group": {
+                    "id": "grp_was_bridge",
+                    "channels": [
+                        {"deviceId": "bridge_sw", "channelIndex": 1},
+                        {"deviceId": "real_dev1", "channelIndex": 1},
+                    ],
+                },
+            },
+            "1": {"pushEventType": "GROUP_REMOVED", "groupId": "grp_was_bridge"},
+        }
+    )
+    assert become_mixed.reload_required == {"grp_was_bridge"}
+    assert become_mixed.excluded == {"grp_was_bridge"}
+
+    # Snapshot rebuild via _update_hcu_device_ids: initially tracks two bridge-only
+    # groups, then a fresh snapshot turns one mixed (must drop) and one empty (kept).
+    api_client._state = {
+        "devices": {
+            "bridge_loaded": {"id": "bridge_loaded", "pluginDeviceId": "ha.loaded"},
+            "real_loaded": {"id": "real_loaded", "label": "Real"},
+        },
+        "groups": {
+            "grp_turns_mixed": {
+                "id": "grp_turns_mixed",
+                "channels": [{"deviceId": "bridge_loaded", "channelIndex": 1}],
+            },
+            "grp_turns_empty": {
+                "id": "grp_turns_empty",
+                "channels": [{"deviceId": "bridge_loaded", "channelIndex": 1}],
+            },
+        },
+        "home": {"id": "home1"},
+    }
+    api_client._update_hcu_device_ids()
+    assert api_client.ha_bridge_only_group_ids == {"grp_turns_mixed", "grp_turns_empty"}
+
+    api_client._state["groups"]["grp_turns_mixed"]["channels"] = [
+        {"deviceId": "bridge_loaded", "channelIndex": 1},
+        {"deviceId": "real_loaded", "channelIndex": 1},
+    ]
+    api_client._state["groups"]["grp_turns_empty"]["channels"] = []
+    api_client._update_hcu_device_ids()
+    assert api_client.ha_bridge_only_group_ids == {"grp_turns_empty"}
+    assert api_client.process_events(
+        {"0": {"pushEventType": "GROUP_REMOVED", "groupId": "grp_turns_mixed"}}
+    ).excluded == {"grp_turns_mixed"}
+
+
 def test_process_events_missing_data_or_missing_id(
     api_client: HcuApiClient, caplog: pytest.LogCaptureFixture
 ):

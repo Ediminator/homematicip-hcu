@@ -43,7 +43,6 @@ from .const import (
     DEFAULT_DISABLE_UNCONFIGURED_CHANNELS,
     DOMAIN,
     DUTY_CYCLE_BINARY_SENSOR_MAPPING,
-    HA_DEVICE_ID_PREFIX,
     HMIP_CHANNEL_ROLE_TO_ENTITY,
     HMIP_CHANNEL_TYPE_TO_ENTITY,
     HMIP_FEATURE_TO_ENTITY,
@@ -57,7 +56,7 @@ from .const import (
     SWITCHING_GROUP_TYPES,
     SYSTEM_RULE_GROUPS,
 )
-from .util import get_device_manufacturer, get_security_home
+from .util import get_device_manufacturer, get_security_home, is_ha_bridge_device
 
 if TYPE_CHECKING:
     from homeassistant.helpers.entity import Entity
@@ -131,7 +130,7 @@ def _discover_entities_for_device(
     # we assigned. That ID only survives in "pluginDeviceId". Re-importing these
     # as new HA entities would bridge them right back into HA, echoing the
     # original entity, so skip them based on that field instead.
-    if str(device_data.get("pluginDeviceId") or "").startswith(HA_DEVICE_ID_PREFIX):
+    if is_ha_bridge_device(device_data):
         return entities, valid_unique_ids
 
     class_module_map = _CLASS_MODULE_MAP
@@ -768,9 +767,7 @@ async def async_discover_entities(
     valid_device_ids = {
         device_id
         for device_id, device_data in state.get("devices", {}).items()
-        if not str(device_data.get("pluginDeviceId") or "").startswith(
-            HA_DEVICE_ID_PREFIX
-        )
+        if not is_ha_bridge_device(device_data)
     }
 
     # Fetch device registry once before iterating groups

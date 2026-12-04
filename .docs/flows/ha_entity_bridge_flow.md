@@ -148,7 +148,7 @@ Devices we include this way are reported back by the HCU in its regular device l
 Sent by the HCU when devices are included/excluded on its side.
 
 - **INCLUSION_EVENT**: the included devices that are configured are activated and answered with one unsolicited `STATUS_RESPONSE` that carries their current state (`handle_inclusion_event`, Connect API 6.4.11). For any `ha.*` ID in the event that is no longer configured (removed from `CONF_HA_DEVICES` but still present on the HCU), a non-fixable repair issue (`ha_entity_excluded`) is created. It points at removing the device via the Homematic IP app, or re-adding it if the removal was unintentional (`handle_stale_inclusion_devices`).
-- **EXCLUSION_EVENT**: the bridge stops reporting the excluded devices (`handle_exclusion_event`, Connect API 6.4.8). No `STATUS_EVENT` is pushed for them and status responses leave them out until an `INCLUSION_EVENT` names them again. A pending `on_time` auto-off still runs, so the entity is not left on. A repair issue for the device is removed.
+- **EXCLUSION_EVENT**: the bridge stops reporting the excluded devices (`handle_exclusion_event`, Connect API 6.4.8). No `STATUS_EVENT` is pushed for them and status responses leave them out until an `INCLUSION_EVENT` names them again. A pending `on_time` auto-off still runs, so the entity is not left on. A repair issue for the device is removed. To keep a device removed across Home Assistant restarts, also delete it under *Remove HA Entity Devices* in the integration options (otherwise the next startup offers it in `DISCOVER_RESPONSE` again).
 
 ### STATUS_REQUEST → STATUS_RESPONSE / STATUS_EVENT
 
@@ -177,7 +177,7 @@ Current HA state is read and mapped to HCU feature value objects. `STATUS_REQUES
 
 ### CONTROL_REQUEST → CONTROL_RESPONSE
 
-The HCU can control devices of the types `SWITCH`, `LIGHT`, `THERMOSTAT`, `WINDOW_COVERING` and `HEAT_PUMP`. All other types are status only.
+The HCU can control devices of the types `SWITCH`, `LIGHT`, `THERMOSTAT`, `WINDOW_COVERING` and `HEAT_PUMP`. On HCU firmware 1.8.10, the Homematic IP app does not yet expose interactive controls for plugin `HEAT_PUMP` devices even though discovery and status are accepted. All other types are status only.
 
 | Feature | Device types | Home Assistant action |
 |---|---|---|
