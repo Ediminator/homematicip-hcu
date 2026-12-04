@@ -7,6 +7,14 @@
 
 ---
 
+## 2.9.0 - 2026-12-04
+
+*Applies only to users of the opt-in Alpha **HA Entity Bridge** feature:*
+
+- **Automatic sensor unit conversion (#555):** bridged sensors reporting in non-default units (such as °F, m/s, mph, kW, Wh, MWh, inches, miles, or seconds/minutes for sunshine duration) are now converted automatically to Connect API target units (°C, km/h, W, kWh, mm, km, integer hours). Remove any workaround template sensors you previously created solely to convert units for the bridge.
+- **Shading percentage polarity and scaling (#555):** `WINDOW_COVERING` number entities using `%` or a maximum greater than `1.01` now scale and invert Home Assistant percentages (`100` = open, `0` = closed) to Connect API levels (`0.0` = open, `1.0` = closed). Direct `0..1.01` number entities keep their scale unchanged. Check bridged number helpers on window coverings if you previously inverted them manually.
+- **`ENERGY_METER` requires `power` (#555):** new and edited `ENERGY_METER` bridged devices now require a `power` (`CurrentPower`) entity per Connect API 6.6.5. Legacy saved devices missing a required feature are skipped from `DISCOVER_RESPONSE` with a one-time warning instead of risking rejection of the full discovery payload; open *Edit HA Entity Device* in the integration options to add the missing entity.
+
 ## 2.8.0 - 2026-11-16
 
 - **Connectivity sensor reports *Disconnected* instead of `unavailable` on unreachable battery devices (#539):** when a device reports `unreach: true` while the HCU itself is connected, its *Connectivity* binary sensor now stays available and turns `off` (*Disconnected*) instead of `unavailable` (all other entities of that device still turn `unavailable`). Update automations that previously triggered on `to: "unavailable"` for the connectivity sensor to trigger on `to: "off"` instead.
