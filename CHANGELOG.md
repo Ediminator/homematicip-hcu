@@ -2,6 +2,12 @@
 
 All notable changes to the Homematic IP Local (HCU) integration will be documented in this file.
 
+## 2.9.1 - 2026-12-05
+
+### ✨ Improvements
+
+- **Support `UNIVERSAL_DIMMING_CHANNEL` for dimmers such as HmIP-UDI-PB2 (#563, #566):** mapped `UNIVERSAL_DIMMING_CHANNEL` to a dimmable `light` entity (`HcuLight` with `ColorMode.BRIGHTNESS` and transition support) plus its companion *Ramp Time* configuration entity (`HcuConfigRampTime`), and added it to `LIGHT_ACTUATOR_CHANNEL_TYPES` so Homematic IP switching groups containing universal dimmers appear in Home Assistant as dimmable light groups instead of on/off switch groups.
+
 ## 2.9.0 - 2026-12-04
 
 ### ⚠️ Changes (Alpha HA Entity Bridge)
