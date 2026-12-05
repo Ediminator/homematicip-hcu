@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from unittest.mock import MagicMock
 
+from homeassistant.components.light import ColorMode, LightEntityFeature
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 import pytest
@@ -14,9 +15,13 @@ from custom_components.hcu_integration.binary_sensor import HcuSecurityAlarmBina
 from custom_components.hcu_integration.button import HcuAcknowledgeSafetyAlarmButton
 from custom_components.hcu_integration.const import SYSTEM_RULE_GROUPS
 from custom_components.hcu_integration.discovery import async_discover_entities
-from custom_components.hcu_integration.light import HcuLightGroup
+from custom_components.hcu_integration.light import HcuLight, HcuLightGroup
+from custom_components.hcu_integration.number import HcuConfigRampTime
 from custom_components.hcu_integration.sensor import HcuGroupOnTimeSensor
-from custom_components.hcu_integration.switch import HcuSwitchGroup
+from custom_components.hcu_integration.switch import (
+    HcuConfigUseInternalOnTime,
+    HcuSwitchGroup,
+)
 
 
 def test_heat_demand_rules_in_system_rule_groups():
@@ -206,6 +211,102 @@ async def test_extended_linked_switching_group_with_dimmer(
         e for e in entities[Platform.SWITCH] if isinstance(e, HcuSwitchGroup)
     ]
     assert len(switch_groups) == 0
+
+
+async def test_universal_dimming_channel_discovers_light_ramp_time_and_light_group(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hcu_client: MagicMock,
+    mock_coordinator: MagicMock,
+):
+    """UNIVERSAL_DIMMING_CHANNEL (e.g. HmIP-UDI-PB2) creates HcuLight, ramp time, and light group."""
+    mock_hcu_client.state = {
+        "devices": {
+            "dev-udi-1": {
+                "id": "dev-udi-1",
+                "label": "Bedroom Dimmer",
+                "modelType": "HmIP-UDI-PB2",
+                "modelId": 620,
+                "type": "UNIVERSAL_DIMMING_PUSH_BUTTON",
+                "functionalChannels": {
+                    "0": {"functionalChannelType": "DEVICE_BASE"},
+                    "1": {
+                        "functionalChannelType": "UNIVERSAL_DIMMING_CHANNEL",
+                        "channelRole": "DIMMING_ACTUATOR",
+                        "switchVisualization": "LIGHT",
+                        "on": True,
+                        "dimLevel": 1.0,
+                        "rampTime": 0.0,
+                        "powerUpSwitchState": "PERMANENT_OFF",
+                        "internalLinkConfiguration": {
+                            "internalLinkConfigurationType": "TRIPLE_INPUT_DIMMER",
+                            "onTime": 111600.0,
+                        },
+                        "groups": ["group-udi-1"],
+                    },
+                },
+            }
+        },
+        "groups": {
+            "group-udi-1": {
+                "id": "group-udi-1",
+                "type": "SWITCHING",
+                "label": "Bedroom Lights",
+                "on": True,
+                "channels": [
+                    {"deviceId": "dev-udi-1", "channelIndex": 1},
+                ],
+            }
+        },
+    }
+    mock_hcu_client.get_device_by_address.side_effect = lambda dev_id: (
+        mock_hcu_client.state["devices"].get(dev_id)
+    )
+    mock_hcu_client.get_group_by_id.side_effect = lambda gid: mock_hcu_client.state[
+        "groups"
+    ].get(gid)
+
+    entities = await async_discover_entities(
+        hass, mock_hcu_client, mock_config_entry, mock_coordinator
+    )
+
+    lights = [e for e in entities[Platform.LIGHT] if isinstance(e, HcuLight)]
+    assert len(lights) == 1
+    light = lights[0]
+    assert light.unique_id == "dev-udi-1_1_light"
+    assert light.color_mode == ColorMode.BRIGHTNESS
+    assert light.supported_color_modes == {ColorMode.BRIGHTNESS}
+    assert light.supported_features & LightEntityFeature.TRANSITION
+    assert light.is_on is True
+    assert light.brightness == 255
+
+    ramp_times = [
+        e for e in entities[Platform.NUMBER] if isinstance(e, HcuConfigRampTime)
+    ]
+    assert len(ramp_times) == 1
+
+    on_time_switches = [
+        e
+        for e in entities[Platform.SWITCH]
+        if isinstance(e, HcuConfigUseInternalOnTime)
+    ]
+    assert len(on_time_switches) == 1
+
+    light_groups = [e for e in entities[Platform.LIGHT] if isinstance(e, HcuLightGroup)]
+    assert len(light_groups) == 1
+    assert light_groups[0].unique_id == "group-udi-1"
+
+    switch_groups = [
+        e for e in entities[Platform.SWITCH] if isinstance(e, HcuSwitchGroup)
+    ]
+    assert len(switch_groups) == 0
+
+    light.hass = hass
+    light.async_write_ha_state = MagicMock()
+    await light.async_turn_on(brightness=128)
+    mock_hcu_client.async_set_dim_level.assert_awaited_once_with(
+        "dev-udi-1", 1, pytest.approx(128 / 255.0), None
+    )
 
 
 async def test_switching_group_with_button_and_light(
