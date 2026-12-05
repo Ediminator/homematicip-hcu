@@ -1,6 +1,6 @@
 # Download Statistics
 
-Last updated: 2026-12-04 02:45 UTC
+Last updated: 2026-12-05 10:01 UTC
 
 **Total installations: 419**
 
@@ -8,9 +8,8 @@ Last updated: 2026-12-04 02:45 UTC
 
 | Version | Installations |
 | --- | --- |
-| 2.9.0-beta1 | 1 |
 | 2.8.1 | 312 |
-| 2.8.0 | 6 |
+| 2.8.0 | 7 |
 | 2.7.2 | 7 |
 | 2.7.2-beta1 | 1 |
 | 2.7.1 | 3 |
