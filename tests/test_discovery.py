@@ -18,7 +18,10 @@ from custom_components.hcu_integration.discovery import async_discover_entities
 from custom_components.hcu_integration.light import HcuLight, HcuLightGroup
 from custom_components.hcu_integration.number import HcuConfigRampTime
 from custom_components.hcu_integration.sensor import HcuGroupOnTimeSensor
-from custom_components.hcu_integration.switch import HcuSwitchGroup
+from custom_components.hcu_integration.switch import (
+    HcuConfigUseInternalOnTime,
+    HcuSwitchGroup,
+)
 
 
 def test_heat_demand_rules_in_system_rule_groups():
@@ -223,14 +226,22 @@ async def test_universal_dimming_channel_discovers_light_ramp_time_and_light_gro
                 "id": "dev-udi-1",
                 "label": "Bedroom Dimmer",
                 "modelType": "HmIP-UDI-PB2",
-                "type": "UNIVERSAL_DIMMER",
+                "modelId": 620,
+                "type": "UNIVERSAL_DIMMING_PUSH_BUTTON",
                 "functionalChannels": {
                     "0": {"functionalChannelType": "DEVICE_BASE"},
                     "1": {
                         "functionalChannelType": "UNIVERSAL_DIMMING_CHANNEL",
                         "channelRole": "DIMMING_ACTUATOR",
                         "switchVisualization": "LIGHT",
+                        "on": True,
                         "dimLevel": 1.0,
+                        "rampTime": 0.0,
+                        "powerUpSwitchState": "PERMANENT_OFF",
+                        "internalLinkConfiguration": {
+                            "internalLinkConfigurationType": "TRIPLE_INPUT_DIMMER",
+                            "onTime": 111600.0,
+                        },
                         "groups": ["group-udi-1"],
                     },
                 },
@@ -273,6 +284,13 @@ async def test_universal_dimming_channel_discovers_light_ramp_time_and_light_gro
         e for e in entities[Platform.NUMBER] if isinstance(e, HcuConfigRampTime)
     ]
     assert len(ramp_times) == 1
+
+    on_time_switches = [
+        e
+        for e in entities[Platform.SWITCH]
+        if isinstance(e, HcuConfigUseInternalOnTime)
+    ]
+    assert len(on_time_switches) == 1
 
     light_groups = [e for e in entities[Platform.LIGHT] if isinstance(e, HcuLightGroup)]
     assert len(light_groups) == 1
