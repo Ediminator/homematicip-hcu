@@ -34,7 +34,6 @@ from custom_components.hcu_integration.const import (
     DOMAIN,
 )
 from custom_components.hcu_integration.discovery import _discover_entities_for_group
-from custom_components.hcu_integration.entity import HcuGroupBaseEntity
 from custom_components.hcu_integration.select import (
     HcuAlarmSignalAcoustic,
     HcuAlarmSignalOptical,
@@ -249,25 +248,18 @@ def test_tones_are_the_acoustic_signals_of_the_test_select() -> None:
     assert acoustic.options == ["disable_acoustic_signal", *siren.available_tones]
 
 
-def test_siren_device_info_without_dict_copy(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """HcuAlarmSwitchingGroupEntity renames SIREN without calling DeviceInfo.copy()."""
+@pytest.mark.parametrize(
+    ("label", "expected"), [("SIREN", "Indoor Sirene"), ("Flur", "Flur")]
+)
+def test_siren_device_name_from_role_label(label: str, expected: str) -> None:
+    """Role labels get a readable device name, other labels stay as they are.
 
-    class _DeviceInfoWithoutCopy(dict):
-        copy = None
-
-    monkeypatch.setattr(
-        HcuGroupBaseEntity,
-        "device_info",
-        property(
-            lambda self: _DeviceInfoWithoutCopy(
-                identifiers={(DOMAIN, self._group_id)}, name="SIREN"
-            )
-        ),
-    )
-    siren, _ = _make_siren(_siren_group())
-    assert siren.device_info["name"] == "Indoor Sirene"
+    The name goes into the DeviceInfo constructor; the DeviceInfo is not
+    changed afterwards, since item access is deprecated and slow on
+    Home Assistant 2026.11+.
+    """
+    siren, _ = _make_siren(_siren_group(label=label))
+    assert siren.device_info["name"] == expected
 
 
 @pytest.mark.parametrize(

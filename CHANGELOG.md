@@ -2,6 +2,12 @@
 
 All notable changes to the Homematic IP Local (HCU) integration will be documented in this file.
 
+## Unreleased
+
+### 🐛 Fixes
+
+- **Home Assistant no longer freezes for minutes when the integration reloads (Home Assistant 2026.11+):** device and group entities built their `DeviceInfo` with item assignment (`device_info["serial_number"]`, `["suggested_area"]`, `["name"]`) and by unpacking another `DeviceInfo` (`**`). Since Home Assistant 2026.11 `DeviceInfo` is a dataclass, and every such access walks the call stack to report the deprecated use. With about 2,000 entities that is roughly 7,700 accesses at ~25 ms each, which blocked the event loop for over three minutes on every reload: Home Assistant did not respond, and the HCU WebSocket timeouts it caused could start the next reload. Every `DeviceInfo` is now built in a single constructor call, which works on all supported Home Assistant releases.
+
 ## 2.9.1 - 2026-12-05
 
 ### ✨ Improvements
