@@ -21,12 +21,15 @@ from .api import HcuApiClient, HcuApiError
 from .const import (
     AUTH_TYPE_APP,
     AUTH_TYPE_DUAL,
+    CHANNEL_TYPE_ACCESS_AUTHORIZATION,
     CONF_ADVANCED_ATTRIBUTES,
     CONF_APP_CLIENT_ID,
     CONF_AUTH_TYPE,
     CONF_DEVICE_PINS,
     CONF_PLUGIN_CLIENT_ID,
     DOMAIN,
+    FEATURE_ACCESS_AUTHORIZATION_ACTUATOR,
+    GROUP_TYPE_ACCESS_AUTHORIZATION_PROFILE,
     HMIP_ON_TIME_INFINITE,
     HOMEMATIC_MODEL_PREFIXES,
 )
@@ -173,10 +176,26 @@ class HcuAccessMixin:
         candidates: list[tuple[int, list[str]]] = []
         for ch_idx, ch_data in channels.items():
             if (
-                ch_data.get("functionalChannelType") == "ACCESS_AUTHORIZATION_CHANNEL"
+                ch_data.get("functionalChannelType")
+                == CHANNEL_TYPE_ACCESS_AUTHORIZATION
                 and ch_data.get("groupIndex") == switch_group_index
             ):
                 candidates.append((int(ch_idx), list(ch_data.get("groups") or [])))
+
+        if not candidates:
+            channel_groups = list(self._channel.get("groups") or [])
+            optional_features = self._channel.get("supportedOptionalFeatures")
+            has_direct_auth_feature = (
+                isinstance(optional_features, dict)
+                and optional_features.get(FEATURE_ACCESS_AUTHORIZATION_ACTUATOR) is True
+            )
+            has_direct_auth_profile = any(
+                (self._client.get_group_by_id(str(gid)) or {}).get("type")
+                == GROUP_TYPE_ACCESS_AUTHORIZATION_PROFILE
+                for gid in channel_groups
+            )
+            if has_direct_auth_feature or has_direct_auth_profile:
+                candidates.append((int(self._channel_index), channel_groups))
 
         if not candidates:
             return None
@@ -187,9 +206,10 @@ class HcuAccessMixin:
             for group_id in group_ids:
                 group = self._client.get_group_by_id(str(group_id)) or {}
                 if (
-                    group.get("type") == "ACCESS_AUTHORIZATION_PROFILE"
-                    and group.get("authorizationPinAssigned") is True
-                    and client_id in group.get("clientIds", [])
+                    group.get("type") == GROUP_TYPE_ACCESS_AUTHORIZATION_PROFILE
+                    and client_id in (group.get("clientIds") or ())
+                    and group.get("authorized") is not False
+                    and group.get("active") is not False
                 ):
                     client_authorized = True
                     profiled.append((ch_idx, group.get("label", "")))
@@ -197,10 +217,8 @@ class HcuAccessMixin:
         if not client_authorized:
             _LOGGER.error(
                 "The Home Assistant Integration is not authorized to control device '%s' channel %s. "
-                "Either the integration is not added to an Access Authorization Profile, "
-                "or no PIN is stored in the profile. "
                 "Please open the Homematic IP app, go to → More → Access authorisations, "
-                "add the 'Home Assistant Integration' user to the authorisation profile and ensure a PIN is set, "
+                "add the 'Home Assistant Integration' user to an active authorisation profile for this device, "
                 "then reload the integration in Home Assistant.",
                 self._device_id,
                 self._channel_index,

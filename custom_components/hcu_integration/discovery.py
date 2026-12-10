@@ -37,12 +37,14 @@ from .const import (
     ALLOWED_EMPTY_GROUPS,
     AUTH_TYPE_APP,
     AUTH_TYPE_DUAL,
+    CHANNEL_ROLE_DOOR_OPENER_ACTUATOR,
     CONF_DISABLE_UNCONFIGURED_CHANNELS,
     CONF_DISABLED_GROUPS,
     DEACTIVATED_BY_DEFAULT_DEVICES,
     DEFAULT_DISABLE_UNCONFIGURED_CHANNELS,
     DOMAIN,
     DUTY_CYCLE_BINARY_SENSOR_MAPPING,
+    FEATURE_ACCESS_AUTHORIZATION_ACTUATOR,
     HMIP_CHANNEL_ROLE_TO_ENTITY,
     HMIP_CHANNEL_TYPE_TO_ENTITY,
     HMIP_FEATURE_TO_ENTITY,
@@ -106,6 +108,17 @@ _CLASS_MODULE_MAP: dict[str, Any] = {
     "HcuAlarmSignalAcoustic": select,
     "HcuAlarmSignalOptical": select,
 }
+
+
+def _is_door_opener_switch_channel(channel_data: dict[str, Any]) -> bool:
+    """Return True if a switch channel is configured as an access-authorized door opener."""
+    if channel_data.get("channelRole") == CHANNEL_ROLE_DOOR_OPENER_ACTUATOR:
+        return True
+    optional_features = channel_data.get("supportedOptionalFeatures")
+    return (
+        isinstance(optional_features, dict)
+        and optional_features.get(FEATURE_ACCESS_AUTHORIZATION_ACTUATOR) is True
+    )
 
 
 def _discover_entities_for_device(
@@ -205,6 +218,10 @@ def _discover_entities_for_device(
 
         if channel_mapping:
             class_name = channel_mapping["class"]
+            is_door_opener_switch = (
+                class_name == "HcuSwitch"
+                and _is_door_opener_switch_channel(channel_data)
+            )
             if is_unused_channel:
                 continue
 
@@ -214,7 +231,15 @@ def _discover_entities_for_device(
                         entity_class = getattr(module, class_name)
                         platform = entity_class.PLATFORM
 
-                        if class_name == "HcuSwitch":
+                        if is_door_opener_switch:
+                            entity_class = button.HcuDoorPullLatchButton
+                            platform = Platform.BUTTON
+                            _LOGGER.debug(
+                                "Switch channel registered as PullLatchButton due to door-opener role/access authorization: device=%s, channel=%s",
+                                device_data.get("id"),
+                                channel_index,
+                            )
+                        elif class_name == "HcuSwitch":
                             switch_visualization = channel_data.get(
                                 "switchVisualization"
                             )
@@ -256,7 +281,15 @@ def _discover_entities_for_device(
                             device_data.get("label"),
                         )
 
-                    for extra_cfg in channel_mapping.get("extra_entities", []):
+                    extra_entities_cfg = list(channel_mapping.get("extra_entities", []))
+                    if (
+                        is_door_opener_switch
+                        and (not is_unused_device_channel or not disable_unconfigured)
+                        and "HcuDevicePin" not in extra_entities_cfg
+                    ):
+                        extra_entities_cfg.append("HcuDevicePin")
+
+                    for extra_cfg in extra_entities_cfg:
                         if isinstance(extra_cfg, str):
                             extra_class_name = extra_cfg
                             only_channel_types = None
@@ -305,8 +338,10 @@ def _discover_entities_for_device(
                                 extra_entity = extra_entity_class(
                                     coordinator, client, device_data, channel_index
                                 )
-                                entities[extra_platform].append(extra_entity)
                                 extra_uid = getattr(extra_entity, "unique_id", None)
+                                if extra_uid and extra_uid in valid_unique_ids:
+                                    continue
+                                entities[extra_platform].append(extra_entity)
                                 if extra_uid:
                                     valid_unique_ids.add(extra_uid)
                             except (AttributeError, TypeError) as e:
