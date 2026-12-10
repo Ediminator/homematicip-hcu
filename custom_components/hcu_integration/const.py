@@ -1838,6 +1838,9 @@ MOTOR_STATE_JAMMED: Final = "JAMMED"
 
 # Access Authorization
 CHANNEL_TYPE_ACCESS_AUTHORIZATION = "ACCESS_AUTHORIZATION_CHANNEL"
+CHANNEL_ROLE_DOOR_OPENER_ACTUATOR = "DOOR_OPENER_ACTUATOR"
+FEATURE_ACCESS_AUTHORIZATION_ACTUATOR = "IFeatureAccessAuthorizationActuatorChannel"
+GROUP_TYPE_ACCESS_AUTHORIZATION_PROFILE = "ACCESS_AUTHORIZATION_PROFILE"
 
 # Error Types (lowercase for case-insensitive matching)
 INVALID_PIN_ERROR_STRINGS = ("invalid_authorization_pin", "invalid_pin")
@@ -1946,6 +1949,8 @@ ALLOWED_EMPTY_GROUPS = (
 
 # Internal system/rule groups created by Homematic IP that do not map to HA entities
 SYSTEM_RULE_GROUPS = (
+    "ACCESS_AUTHORIZATION_PROFILE",
+    "AUTO_RELOCK_PROFILE",
     "HEAT_DEMAND_RULE",
     "HEAT_DEMAND_RULE_WITH_LEAD_ROOM",
     "HEATING_CHANGEOVER",
@@ -1956,6 +1961,11 @@ SYSTEM_RULE_GROUPS = (
     "HEATING_TEMPERATURE_LIMITER",
     "HUMIDITY_WARNING_RULE_GROUP",
     "INBOX",
+    "LOCK_PROFILE",
+    "OPEN_DOOR_NOTIFICATION_RULE_GROUP",
+    "SHUTTER_PROFILE",
+    "SHUTTER_WIND_PROTECTION_RULE",
+    "SMOKE_ALARM_DETECTION_RULE",
 )
 
 # Group types that are actually mapped to HA entities (used to filter options flow)
