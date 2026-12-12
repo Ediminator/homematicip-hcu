@@ -38,10 +38,20 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 
-def _resolve_via_device_info(coordinator: Any, hcu_device_id: str | None) -> DeviceInfo:
-    """Resolve via_device_id for DeviceInfo to avoid HA 2026.9+ deprecation warning, falling back to via_device."""
+def _resolve_via_device_info(
+    coordinator: Any, hcu_device_id: str | None
+) -> dict[str, Any]:
+    """Return the DeviceInfo keyword arguments that link a device to the HCU.
+
+    Uses via_device_id to avoid the HA 2026.9+ deprecation warning, falling
+    back to via_device. The result is a plain dict meant for
+    ``DeviceInfo(**kwargs)``: since Home Assistant 2026.11 DeviceInfo is a
+    dataclass, and unpacking or item access on it walks the call stack for
+    a deprecation report on every access, which blocked the event loop for
+    minutes on setups with many entities.
+    """
     if hcu_device_id is None:
-        return DeviceInfo()
+        return {}
     via_device_id = getattr(coordinator, "hcu_device_entry_id", None)
     if (
         not via_device_id
@@ -63,10 +73,10 @@ def _resolve_via_device_info(coordinator: Any, hcu_device_id: str | None) -> Dev
             via_device_id = None
 
     if via_device_id:
-        return DeviceInfo(via_device_id=via_device_id)
+        return {"via_device_id": via_device_id}
     # Home Assistant still accepts the deprecated via_device key (until 2027.8),
     # but DeviceInfo no longer declares it.
-    return cast(DeviceInfo, {"via_device": (DOMAIN, hcu_device_id)})
+    return {"via_device": (DOMAIN, hcu_device_id)}
 
 
 class HcuConnectionMixin:
@@ -401,24 +411,26 @@ class HcuBaseEntity(HcuConnectionMixin, CoordinatorEntity["HcuCoordinator"], Ent
             if hcu_device_id and hcu_device_id != self._device_id
             else {}
         )
-        device_info = DeviceInfo(
+        # All fields go into the constructor: setting items afterwards is
+        # deprecated since Home Assistant 2026.11 and slow (see
+        # _resolve_via_device_info).
+        extra: dict[str, Any] = dict(resolve_via)
+        if model_type and model_type.lower().startswith(
+            tuple(p.lower() for p in HOMEMATIC_MODEL_PREFIXES)
+        ):
+            extra["serial_number"] = self._device_id
+        if meta is not None:
+            extra["suggested_area"] = meta
+
+        return DeviceInfo(
             identifiers={(DOMAIN, self._device_id)},
             name=self._device.get("label", "Unknown Device"),
             manufacturer=get_device_manufacturer(self._device),
             model=model_type,
             sw_version=self._device.get("firmwareVersion"),
-            **resolve_via,
+            # A plain dict, so unpacking it is free (unlike a DeviceInfo).
+            **cast(DeviceInfo, extra),
         )
-
-        if model_type and model_type.lower().startswith(
-            tuple(p.lower() for p in HOMEMATIC_MODEL_PREFIXES)
-        ):
-            device_info["serial_number"] = self._device_id
-
-        if meta is not None:
-            device_info["suggested_area"] = meta
-
-        return device_info
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
@@ -576,19 +588,24 @@ class HcuGroupBaseEntity(
         model_name = f"{group_type} Group"
         meta = self._meta_group_label
 
-        device_info = DeviceInfo(
+        extra = _resolve_via_device_info(self.coordinator, hcu_device_id)
+        if meta is not None:
+            extra["suggested_area"] = meta
+
+        return DeviceInfo(
             identifiers={(DOMAIN, self._group_id)},
             entry_type=dr.DeviceEntryType.SERVICE,
-            name=self._group_name,
+            name=self._device_name,
             manufacturer="Homematic IP",
             model=model_name,
-            **_resolve_via_device_info(self.coordinator, hcu_device_id),
+            # A plain dict, so unpacking it is free (unlike a DeviceInfo).
+            **cast(DeviceInfo, extra),
         )
 
-        if meta is not None:
-            device_info["suggested_area"] = meta
-
-        return device_info
+    @property
+    def _device_name(self) -> str:
+        """Return the name of the group device."""
+        return self._group_name
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
@@ -625,16 +642,10 @@ class HcuAlarmSwitchingGroupEntity(HcuGroupBaseEntity):
     """Base for entities of an ALARM_SWITCHING group (siren and signal tests)."""
 
     @property
-    def device_info(self) -> DeviceInfo:
-        """Return the group device, with a readable name for role labels."""
-        # The base class builds a new DeviceInfo on every call, so it can be
-        # changed in place. Since Home Assistant 2026.11 DeviceInfo is a
-        # dataclass with dict-style item access, but without dict.copy().
-        device_info = super().device_info
+    def _device_name(self) -> str:
+        """Return the group device name, readable for role labels."""
         raw_label = self._group.get("label") or ""
-        if friendly := ALARM_SWITCHING_DISPLAY_NAMES.get(raw_label):
-            device_info["name"] = friendly
-        return device_info
+        return ALARM_SWITCHING_DISPLAY_NAMES.get(raw_label) or self._group_name
 
 
 class SwitchingGroupMixin:
