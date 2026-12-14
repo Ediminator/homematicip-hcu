@@ -8,20 +8,30 @@ from unittest.mock import MagicMock
 from homeassistant.components.light import ColorMode, LightEntityFeature
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.hcu_integration.binary_sensor import HcuSecurityAlarmBinarySensor
-from custom_components.hcu_integration.button import HcuAcknowledgeSafetyAlarmButton
-from custom_components.hcu_integration.const import SYSTEM_RULE_GROUPS
+from custom_components.hcu_integration.button import (
+    HcuAcknowledgeSafetyAlarmButton,
+    HcuDoorPullLatchButton,
+)
+from custom_components.hcu_integration.const import (
+    CONF_DISABLE_UNCONFIGURED_CHANNELS,
+    DOMAIN,
+    SYSTEM_RULE_GROUPS,
+)
 from custom_components.hcu_integration.discovery import async_discover_entities
 from custom_components.hcu_integration.light import HcuLight, HcuLightGroup
 from custom_components.hcu_integration.number import HcuConfigRampTime
 from custom_components.hcu_integration.sensor import HcuGroupOnTimeSensor
 from custom_components.hcu_integration.switch import (
     HcuConfigUseInternalOnTime,
+    HcuSwitch,
     HcuSwitchGroup,
 )
+from custom_components.hcu_integration.text import HcuDevicePin
 
 
 def test_heat_demand_rules_in_system_rule_groups():
@@ -966,3 +976,316 @@ async def test_group_with_null_label_does_not_break_discovery(
         e for e in entities[Platform.SWITCH] if isinstance(e, HcuSwitchGroup)
     ]
     assert [e._group_id for e in switch_groups] == ["garden-group"]
+
+
+@pytest.mark.asyncio
+async def test_door_opener_switch_channels_discover_pull_latch_and_pin(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hcu_client: MagicMock,
+    mock_coordinator: MagicMock,
+) -> None:
+    """Door-opener SWITCH_CHANNELs create HcuDoorPullLatchButton + HcuDevicePin, not HcuSwitch."""
+    devices = {
+        "dev-pcbs": {
+            "id": "dev-pcbs",
+            "type": "PLUGABLE_SWITCH",
+            "modelType": "HmIP-PCBS",
+            "label": "Door Opener PCBS",
+            "functionalChannels": {
+                "0": {"functionalChannelType": "DEVICE_BASE"},
+                "1": {
+                    "functionalChannelType": "SWITCH_CHANNEL",
+                    "channelRole": "DOOR_OPENER_ACTUATOR",
+                    "switchVisualization": "DOOR_OPENER",
+                    "supportedOptionalFeatures": {
+                        "IFeatureAccessAuthorizationActuatorChannel": True
+                    },
+                    "groups": ["auth-1"],
+                    "on": False,
+                },
+            },
+        },
+        "dev-pcbs-bat": {
+            "id": "dev-pcbs-bat",
+            "type": "PRINTED_CIRCUIT_BOARD_SWITCH_BATTERY",
+            "modelType": "HmIP-PCBS-BAT",
+            "label": "Door Opener BAT",
+            "functionalChannels": {
+                "0": {"functionalChannelType": "DEVICE_BASE"},
+                "1": {
+                    "functionalChannelType": "SWITCH_CHANNEL",
+                    "supportedOptionalFeatures": {
+                        "IFeatureAccessAuthorizationActuatorChannel": True
+                    },
+                    "groups": ["auth-2"],
+                    "on": False,
+                },
+            },
+        },
+    }
+    mock_hcu_client.state = {"devices": devices, "groups": {}}
+    mock_hcu_client.get_device_by_address = MagicMock(side_effect=devices.get)
+    mock_coordinator.config_entry = mock_config_entry
+
+    entities = await async_discover_entities(
+        hass, mock_hcu_client, mock_config_entry, mock_coordinator
+    )
+
+    pull_latches = [
+        e for e in entities[Platform.BUTTON] if isinstance(e, HcuDoorPullLatchButton)
+    ]
+    assert {e.unique_id for e in pull_latches} == {
+        "dev-pcbs_1_pull_latch",
+        "dev-pcbs-bat_1_pull_latch",
+    }
+
+    pin_entities = [e for e in entities[Platform.TEXT] if isinstance(e, HcuDevicePin)]
+    assert {e.unique_id for e in pin_entities} == {
+        "dev-pcbs_device_pin",
+        "dev-pcbs-bat_device_pin",
+    }
+
+    switches = [e for e in entities[Platform.SWITCH] if isinstance(e, HcuSwitch)]
+    assert switches == []
+
+
+@pytest.mark.asyncio
+async def test_door_opener_multichannel_switch_deduplicates_device_pin(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hcu_client: MagicMock,
+    mock_coordinator: MagicMock,
+) -> None:
+    """Multi-channel door-opener switch emits one HcuDevicePin for the device."""
+    devices = {
+        "dev-pcbs2": {
+            "id": "dev-pcbs2",
+            "type": "PRINTED_CIRCUIT_BOARD_SWITCH_2",
+            "modelType": "HmIP-PCBS2",
+            "label": "Dual Door Opener",
+            "functionalChannels": {
+                "0": {"functionalChannelType": "DEVICE_BASE"},
+                "1": {
+                    "functionalChannelType": "SWITCH_CHANNEL",
+                    "channelRole": "DOOR_OPENER_ACTUATOR",
+                    "switchVisualization": "DOOR_OPENER",
+                    "groups": ["auth-1"],
+                },
+                "2": {
+                    "functionalChannelType": "SWITCH_CHANNEL",
+                    "channelRole": "DOOR_OPENER_ACTUATOR",
+                    "switchVisualization": "DOOR_OPENER",
+                    "groups": ["auth-2"],
+                },
+            },
+        }
+    }
+    mock_hcu_client.state = {"devices": devices, "groups": {}}
+    mock_hcu_client.get_device_by_address = MagicMock(side_effect=devices.get)
+    mock_coordinator.config_entry = mock_config_entry
+
+    entities = await async_discover_entities(
+        hass, mock_hcu_client, mock_config_entry, mock_coordinator
+    )
+
+    pull_latches = [
+        e for e in entities[Platform.BUTTON] if isinstance(e, HcuDoorPullLatchButton)
+    ]
+    assert [e.unique_id for e in pull_latches] == [
+        "dev-pcbs2_1_pull_latch",
+        "dev-pcbs2_2_pull_latch",
+    ]
+    pin_entities = [e for e in entities[Platform.TEXT] if isinstance(e, HcuDevicePin)]
+    assert [e.unique_id for e in pin_entities] == ["dev-pcbs2_device_pin"]
+
+
+@pytest.mark.asyncio
+async def test_door_opener_unconfigured_switch_channel_skipped_when_disabled(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hcu_client: MagicMock,
+    mock_coordinator: MagicMock,
+) -> None:
+    """Unconfigured door-opener SWITCH_CHANNEL skips both button and HcuDevicePin."""
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry, options={CONF_DISABLE_UNCONFIGURED_CHANNELS: True}
+    )
+    devices = {
+        "dev-pcbs-unconf": {
+            "id": "dev-pcbs-unconf",
+            "type": "PLUGABLE_SWITCH",
+            "label": "Unconfigured PCBS",
+            "functionalChannels": {
+                "0": {"functionalChannelType": "DEVICE_BASE"},
+                "1": {
+                    "functionalChannelType": "SWITCH_CHANNEL",
+                    "channelRole": "DOOR_OPENER_ACTUATOR",
+                    "supportedOptionalFeatures": {
+                        "IFeatureAccessAuthorizationActuatorChannel": True
+                    },
+                    "groups": [],
+                },
+            },
+        }
+    }
+    mock_hcu_client.state = {"devices": devices, "groups": {}}
+    mock_hcu_client.get_device_by_address = MagicMock(side_effect=devices.get)
+    mock_coordinator.config_entry = mock_config_entry
+
+    entities = await async_discover_entities(
+        hass, mock_hcu_client, mock_config_entry, mock_coordinator
+    )
+
+    assert [
+        e for e in entities[Platform.BUTTON] if isinstance(e, HcuDoorPullLatchButton)
+    ] == []
+    assert [e for e in entities[Platform.TEXT] if isinstance(e, HcuDevicePin)] == []
+
+
+@pytest.mark.asyncio
+async def test_hmip_fdc_with_access_auth_channel_creates_single_pull_latch(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hcu_client: MagicMock,
+    mock_coordinator: MagicMock,
+) -> None:
+    """HmIP-FDC with DOOR_SWITCH_CHANNEL and ACCESS_AUTHORIZATION_CHANNEL creates one button."""
+    devices = {
+        "dev-fdc": {
+            "id": "dev-fdc",
+            "type": "DOOR_LOCK_SENSOR",
+            "modelType": "HmIP-FDC",
+            "label": "Gate Controller",
+            "functionalChannels": {
+                "0": {"functionalChannelType": "DEVICE_BASE"},
+                "1": {
+                    "functionalChannelType": "DOOR_SWITCH_CHANNEL",
+                    "groupIndex": 10,
+                    "groups": ["g1"],
+                },
+                "4": {
+                    "functionalChannelType": "ACCESS_AUTHORIZATION_CHANNEL",
+                    "channelRole": "DOOR_OPENER_ACTUATOR",
+                    "groupIndex": 10,
+                    "groups": ["auth-1"],
+                },
+            },
+        }
+    }
+    mock_hcu_client.state = {"devices": devices, "groups": {}}
+    mock_hcu_client.get_device_by_address = MagicMock(side_effect=devices.get)
+    mock_coordinator.config_entry = mock_config_entry
+
+    entities = await async_discover_entities(
+        hass, mock_hcu_client, mock_config_entry, mock_coordinator
+    )
+
+    pull_latches = [
+        e for e in entities[Platform.BUTTON] if isinstance(e, HcuDoorPullLatchButton)
+    ]
+    assert [e.unique_id for e in pull_latches] == ["dev-fdc_1_pull_latch"]
+
+
+@pytest.mark.asyncio
+async def test_door_opener_switch_migration_removes_stale_switch_registry_entry(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hcu_client: MagicMock,
+    mock_coordinator: MagicMock,
+) -> None:
+    """Migrating a door-opener SWITCH_CHANNEL removes the stale switch registry entry."""
+    mock_config_entry.add_to_hass(hass)
+    reg = er.async_get(hass)
+    reg.async_get_or_create(
+        Platform.SWITCH,
+        DOMAIN,
+        "dev-pcbs-mig_1_on",
+        config_entry=mock_config_entry,
+    )
+    assert reg.async_get_entity_id(Platform.SWITCH, DOMAIN, "dev-pcbs-mig_1_on")
+
+    devices = {
+        "dev-pcbs-mig": {
+            "id": "dev-pcbs-mig",
+            "type": "PLUGABLE_SWITCH",
+            "modelType": "HmIP-PCBS",
+            "label": "Door Opener",
+            "functionalChannels": {
+                "0": {"functionalChannelType": "DEVICE_BASE"},
+                "1": {
+                    "functionalChannelType": "SWITCH_CHANNEL",
+                    "channelRole": "DOOR_OPENER_ACTUATOR",
+                    "switchVisualization": "DOOR_OPENER",
+                    "supportedOptionalFeatures": {
+                        "IFeatureAccessAuthorizationActuatorChannel": True
+                    },
+                    "groups": ["auth-1"],
+                },
+            },
+        }
+    }
+    mock_hcu_client.state = {"devices": devices, "groups": {}}
+    mock_hcu_client.get_device_by_address = MagicMock(side_effect=devices.get)
+    mock_coordinator.config_entry = mock_config_entry
+
+    entities = await async_discover_entities(
+        hass, mock_hcu_client, mock_config_entry, mock_coordinator
+    )
+
+    assert [
+        e.unique_id
+        for e in entities[Platform.BUTTON]
+        if isinstance(e, HcuDoorPullLatchButton)
+    ] == ["dev-pcbs-mig_1_pull_latch"]
+    assert reg.async_get_entity_id(Platform.SWITCH, DOMAIN, "dev-pcbs-mig_1_on") is None
+
+
+@pytest.mark.parametrize(
+    "group_type",
+    [
+        "ACCESS_AUTHORIZATION_PROFILE",
+        "AUTO_RELOCK_PROFILE",
+        "LOCK_PROFILE",
+        "OPEN_DOOR_NOTIFICATION_RULE_GROUP",
+        "SHUTTER_PROFILE",
+        "SHUTTER_WIND_PROTECTION_RULE",
+        "SMOKE_ALARM_DETECTION_RULE",
+    ],
+)
+@pytest.mark.asyncio
+async def test_new_system_rule_and_profile_groups_skipped_without_warning(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hcu_client: MagicMock,
+    mock_coordinator: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+    group_type: str,
+) -> None:
+    """System rule and profile groups with channels are skipped without warning."""
+    assert group_type in SYSTEM_RULE_GROUPS
+    groups = {
+        "rule-or-profile-1": {
+            "id": "rule-or-profile-1",
+            "type": group_type,
+            "label": f"Test {group_type}",
+            "channels": [{"deviceId": "dev-1", "channelIndex": 1}],
+        }
+    }
+    mock_hcu_client.state = {"devices": {}, "groups": groups}
+    mock_hcu_client.get_group_by_id = MagicMock(side_effect=groups.get)
+
+    with caplog.at_level(logging.DEBUG):
+        entities = await async_discover_entities(
+            hass, mock_hcu_client, mock_config_entry, mock_coordinator
+        )
+
+    assert all(len(platform_entities) == 0 for platform_entities in entities.values())
+    assert not any(
+        record.levelno >= logging.WARNING and "Unknown group type" in record.message
+        for record in caplog.records
+    )
+    assert any(
+        "Skipping system rule group" in record.message for record in caplog.records
+    )
