@@ -183,6 +183,7 @@
           "global_settings": "Globale Einstellungen",
           "developer_settings": "Entwicklermodus",
           "vacation": "Urlaubsmodus einstellen",
+          "alarm_code": "Alarmcode",
           "ha_devices": "Home Assistant Entitäten → HCU (Alpha)"
         }
       },
@@ -238,6 +239,22 @@
         "data_description": {
           "temperature": "Temperatur für alle Heizgruppen während des Urlaubsmodus, von 5 bis 30 °C. Vorbelegt mit der Standard-Komforttemperatur aus den Globalen Einstellungen.",
           "end_time": "Datum und Uhrzeit, zu denen der Urlaubsmodus endet. Vorbelegt mit dem Zeitpunkt in sieben Tagen."
+        }
+      },
+      "alarm_code": {
+        "title": "Alarmcode",
+        "description": "Code gesetzt: {code_status}\n\nIst ein Code gesetzt, fragt die Alarmzentrale danach, und Home Assistant prüft ihn, bevor etwas an die HCU geht. Auch ein direkter Aktions- oder API-Aufruf kommt an der Prüfung nicht vorbei. Nach 5 falschen Codes bleibt die Alarmzentrale 5 Minuten gesperrt, und jeder falsche Code löst das Ereignis hcu_integration_alarm_code_invalid aus. Gespeichert wird nur ein gesalzener Hash des Codes. Die Homematic IP App und HmIP-Tastaturen laufen nicht über Home Assistant, für sie gilt der Code daher nicht.",
+        "data": {
+          "alarm_code": "Neuer Code",
+          "alarm_code_confirm": "Neuen Code wiederholen",
+          "alarm_code_arm_required": "Code auch zum Scharfschalten",
+          "alarm_code_remove": "Code entfernen"
+        },
+        "data_description": {
+          "alarm_code": "4 bis 12 Ziffern. Leer lassen, um den bisherigen Code zu behalten.",
+          "alarm_code_confirm": "Den neuen Code noch einmal eingeben.",
+          "alarm_code_arm_required": "Ist das aus, wird der Code nur zum Unscharfschalten verlangt.",
+          "alarm_code_remove": "Einschalten, um den Code zu entfernen. Die Alarmzentrale fragt dann nicht mehr danach."
         }
       },
       "ha_devices": {
@@ -472,7 +489,10 @@
       "api_error": "Ein API-Fehler ist beim Einstellen des Urlaubsmodus aufgetreten.",
       "invalid_data": "Ungültiges Datums-/Zeitformat oder Temperaturwert. Bitte überprüfen Sie Ihre Eingabe.",
       "unknown": "Ein unbekannter Fehler ist aufgetreten.",
-      "internal_error": "Interner Fehler: Client nicht verfügbar."
+      "internal_error": "Interner Fehler: Client nicht verfügbar.",
+      "alarm_code_invalid_format": "Der Code muss aus 4 bis 12 Ziffern bestehen.",
+      "alarm_code_mismatch": "Die beiden Codes stimmen nicht überein.",
+      "alarm_code_required": "Zuerst einen Code eingeben."
     }
   },
   "issues": {
@@ -1478,6 +1498,12 @@
     },
     "hcu_reason_user_message_not_allowed": {
       "message": "die HCU hat diese Anfrage für das Plugin nicht zugelassen (NOT_ALLOWED)"
+    },
+    "alarm_code_invalid": {
+      "message": "Falscher oder fehlender Alarmcode für {entity}."
+    },
+    "alarm_code_locked": {
+      "message": "Zu viele falsche Codes für {entity}. In {minutes} Min. erneut versuchen."
     }
   }
 }

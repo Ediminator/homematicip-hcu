@@ -183,6 +183,7 @@
           "global_settings": "Global Settings",
           "developer_settings": "Developer Mode",
           "vacation": "Set Vacation Mode",
+          "alarm_code": "Alarm Code",
           "ha_devices": "Home Assistant Entities → HCU (Alpha)"
         }
       },
@@ -238,6 +239,22 @@
         "data_description": {
           "temperature": "Temperature for all heating groups during vacation mode, from 5 to 30 °C. Preset to the default comfort temperature from Global Settings.",
           "end_time": "Date and time when vacation mode ends. Preset to seven days from now."
+        }
+      },
+      "alarm_code": {
+        "title": "Alarm Code",
+        "description": "Code set: {code_status}\n\nWhen a code is set, the alarm panel asks for it and Home Assistant checks it before anything is sent to the HCU. A direct action call or API call cannot skip the check. After 5 wrong codes, the panel stays locked for 5 minutes and every wrong code fires the event hcu_integration_alarm_code_invalid. Only a salted hash of the code is stored. The Homematic IP app and HmIP keypads do not go through Home Assistant, so the code does not apply to them.",
+        "data": {
+          "alarm_code": "New code",
+          "alarm_code_confirm": "Repeat new code",
+          "alarm_code_arm_required": "Code also needed to arm",
+          "alarm_code_remove": "Remove code"
+        },
+        "data_description": {
+          "alarm_code": "4 to 12 digits. Leave empty to keep the current code.",
+          "alarm_code_confirm": "Enter the new code again.",
+          "alarm_code_arm_required": "When off, the code is needed only to disarm.",
+          "alarm_code_remove": "Turn on to remove the code, so the alarm panel no longer asks for one."
         }
       },
       "ha_devices": {
@@ -472,7 +489,10 @@
       "api_error": "An API error occurred while trying to set vacation mode.",
       "invalid_data": "Invalid date/time format or temperature value. Please check your input.",
       "unknown": "An unknown error occurred.",
-      "internal_error": "Internal error: Client not available."
+      "internal_error": "Internal error: Client not available.",
+      "alarm_code_invalid_format": "The code must have 4 to 12 digits and nothing else.",
+      "alarm_code_mismatch": "The two codes do not match.",
+      "alarm_code_required": "Enter a code first."
     }
   },
   "issues": {
@@ -1478,6 +1498,12 @@
     },
     "hcu_reason_user_message_not_allowed": {
       "message": "the HCU did not allow this request for the plugin (NOT_ALLOWED)"
+    },
+    "alarm_code_invalid": {
+      "message": "Wrong or missing alarm code for {entity}."
+    },
+    "alarm_code_locked": {
+      "message": "Too many wrong codes for {entity}. Try again in {minutes} min."
     }
   }
 }

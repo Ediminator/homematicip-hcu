@@ -49,6 +49,7 @@ if TYPE_CHECKING:
 else:
     import voluptuous as vol
 
+from .alarm_code import hash_alarm_code, is_valid_alarm_code
 from .api import HcuApiClient, HcuApiError
 from .const import (
     ATTR_END_TIME,
@@ -57,6 +58,11 @@ from .const import (
     AUTH_TYPE_PLUGIN,
     CONF_ADVANCED_ATTRIBUTES,
     CONF_ADVANCED_DEBUGGING,
+    CONF_ALARM_CODE,
+    CONF_ALARM_CODE_ARM_REQUIRED,
+    CONF_ALARM_CODE_CONFIRM,
+    CONF_ALARM_CODE_HASH,
+    CONF_ALARM_CODE_REMOVE,
     CONF_APP_CLIENT_ID,
     CONF_APP_TOKEN,
     CONF_AUTH_TYPE,
@@ -1690,6 +1696,7 @@ class HcuOptionsFlowHandler(OptionsFlow):
             "connection_status",
             "global_settings",
             "vacation",
+            "alarm_code",
             "ha_devices",
         ]
         if dev:
@@ -2292,6 +2299,71 @@ class HcuOptionsFlowHandler(OptionsFlow):
                     manufacturer_to_check,
                 )
                 device_registry.async_remove_device(device.id)
+
+    async def async_step_alarm_code(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Set, change or remove the code the alarm panel asks for.
+
+        Only a salted hash of the code is stored. An empty code field keeps
+        the current code, so the arm setting can change on its own.
+        """
+        errors: dict[str, str] = {}
+        options = self.config_entry.options
+        has_code = bool(options.get(CONF_ALARM_CODE_HASH))
+
+        if user_input is not None:
+            code = (user_input.get(CONF_ALARM_CODE) or "").strip()
+            confirm = (user_input.get(CONF_ALARM_CODE_CONFIRM) or "").strip()
+            remove = bool(user_input.get(CONF_ALARM_CODE_REMOVE, False))
+            new_options = {**options}
+            new_options[CONF_ALARM_CODE_ARM_REQUIRED] = bool(
+                user_input.get(CONF_ALARM_CODE_ARM_REQUIRED, False)
+            )
+
+            if remove:
+                new_options.pop(CONF_ALARM_CODE_HASH, None)
+                new_options.pop(CONF_ALARM_CODE_ARM_REQUIRED, None)
+            elif code or confirm:
+                if not is_valid_alarm_code(code):
+                    errors[CONF_ALARM_CODE] = "alarm_code_invalid_format"
+                elif code != confirm:
+                    errors[CONF_ALARM_CODE_CONFIRM] = "alarm_code_mismatch"
+                else:
+                    new_options[
+                        CONF_ALARM_CODE_HASH
+                    ] = await self.hass.async_add_executor_job(hash_alarm_code, code)
+            elif not has_code:
+                errors[CONF_ALARM_CODE] = "alarm_code_required"
+
+            if not errors:
+                return self.async_create_entry(title="", data=new_options)
+
+        schema: dict[Any, Any] = {
+            vol.Optional(CONF_ALARM_CODE): TextSelector(
+                TextSelectorConfig(type=TextSelectorType.PASSWORD)
+            ),
+            vol.Optional(CONF_ALARM_CODE_CONFIRM): TextSelector(
+                TextSelectorConfig(type=TextSelectorType.PASSWORD)
+            ),
+            vol.Required(
+                CONF_ALARM_CODE_ARM_REQUIRED,
+                default=options.get(CONF_ALARM_CODE_ARM_REQUIRED, False),
+            ): BooleanSelector(),
+        }
+        if has_code:
+            schema[vol.Required(CONF_ALARM_CODE_REMOVE, default=False)] = (
+                BooleanSelector()
+            )
+
+        return self.async_show_form(
+            step_id="alarm_code",
+            data_schema=vol.Schema(schema),
+            errors=errors,
+            description_placeholders={
+                "code_status": "✓" if has_code else "✗",
+            },
+        )
 
     async def async_step_developer_settings(
         self, user_input: dict[str, Any] | None = None
