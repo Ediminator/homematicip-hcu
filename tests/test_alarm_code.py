@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -13,9 +15,9 @@ from homeassistant.components.alarm_control_panel import (
 from homeassistant.components.alarm_control_panel.const import DATA_COMPONENT
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST
-from homeassistant.core import Event, HomeAssistant
+from homeassistant.core import Context, Event, HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import ServiceValidationError, Unauthorized, UnknownUser
 from homeassistant.setup import async_setup_component
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -29,6 +31,8 @@ from custom_components.hcu_integration.alarm_code import (
 from custom_components.hcu_integration.const import (
     ALARM_CODE_LOCKOUT_SECONDS,
     ALARM_CODE_MAX_ATTEMPTS,
+    ATTR_BODY,
+    ATTR_PATH,
     AUTH_TYPE_PLUGIN,
     CONF_ALARM_CODE,
     CONF_ALARM_CODE_ARM_REQUIRED,
@@ -37,9 +41,12 @@ from custom_components.hcu_integration.const import (
     CONF_ALARM_CODE_REMOVE,
     CONF_AUTH_TYPE,
     CONF_DEV,
+    CONF_DEVICE_PINS,
     DOMAIN,
     EVENT_ALARM_CODE_INVALID,
+    SERVICE_SEND_API_COMMAND,
 )
+from custom_components.hcu_integration.services import async_register_services
 
 from .test_alarm_control_panel_coverage import _create_panel
 
@@ -78,11 +85,19 @@ def _panel_with_code(
 # ---------------------------------------------------------------------------
 
 
-def test_hash_never_contains_the_code_and_uses_a_fresh_salt() -> None:
+def _assert_hash_format(stored: str) -> None:
+    """Only algorithm, rounds, salt and digest: no field can hold the code."""
+    algorithm, rounds, salt_hex, digest_hex = stored.split("$")
+    assert algorithm == "pbkdf2_sha256"
+    assert int(rounds) > 0
+    assert len(bytes.fromhex(salt_hex)) == 16
+    assert len(bytes.fromhex(digest_hex)) == 32
+
+
+def test_hash_has_only_salt_and_digest_and_uses_a_fresh_salt() -> None:
     first = hash_alarm_code(CODE)
     second = hash_alarm_code(CODE)
-    assert CODE not in first.split("$", 2)[2]
-    assert first.startswith("pbkdf2_sha256$")
+    _assert_hash_format(first)
     assert first != second
     assert verify_alarm_code(CODE, first)
     assert verify_alarm_code(CODE, second)
@@ -261,6 +276,156 @@ async def test_service_call_cannot_skip_the_code(
         client.async_set_zones_activation.assert_awaited_once()
 
 
+async def _lock_out(panel: Any) -> None:
+    for _ in range(ALARM_CODE_MAX_ATTEMPTS):
+        with pytest.raises(ServiceValidationError):
+            await panel.async_alarm_disarm("0000")
+
+
+async def test_unrelated_option_change_keeps_the_lockout(
+    hass: HomeAssistant, code_hash
+) -> None:
+    """Writing other options (a door lock PIN) must not clear the lockout."""
+    panel, client = _panel_with_code(hass, code_hash)
+    panel._counted_code_hash = code_hash  # as after async_added_to_hass
+    entry = panel.coordinator.config_entry
+    await _lock_out(panel)
+
+    entry.options = {**entry.options, CONF_DEVICE_PINS: {"lock-1": "1234"}}
+    await panel._async_options_updated(hass, entry)
+    with pytest.raises(ServiceValidationError) as err:
+        await panel.async_alarm_disarm(CODE)
+    assert err.value.translation_key == "alarm_code_locked"
+
+    # A new code starts with a clean counter.
+    new_code = "8642"
+    entry.options = {**entry.options, CONF_ALARM_CODE_HASH: hash_alarm_code(new_code)}
+    await panel._async_options_updated(hass, entry)
+    await panel.async_alarm_disarm(new_code)
+    client.async_set_zones_activation.assert_awaited_once()
+
+
+async def test_queued_call_is_checked_against_a_new_code(
+    hass: HomeAssistant, code_hash
+) -> None:
+    """A call waiting for the lock while the code changes uses the new code."""
+    panel, client = _panel_with_code(hass, code_hash)
+    entry = panel.coordinator.config_entry
+    await panel._code_check_lock.acquire()
+    task = hass.async_create_task(panel.async_alarm_disarm(CODE))
+    await asyncio.sleep(0)
+    entry.options = {**entry.options, CONF_ALARM_CODE_HASH: hash_alarm_code("8642")}
+    panel._code_check_lock.release()
+    with pytest.raises(ServiceValidationError) as err:
+        await task
+    assert err.value.translation_key == "alarm_code_invalid"
+    client.async_set_zones_activation.assert_not_awaited()
+
+
+async def test_code_changed_while_hashing_is_checked_again(
+    hass: HomeAssistant, code_hash
+) -> None:
+    """The old code no longer counts once a new one is saved during the check."""
+    panel, client = _panel_with_code(hass, code_hash)
+    entry = panel.coordinator.config_entry
+    new_hash = hash_alarm_code("8642")
+    real_verify = verify_alarm_code
+
+    def verify_and_change_code(code: str | None, stored: str) -> bool:
+        result = real_verify(code, stored)
+        entry.options = {**entry.options, CONF_ALARM_CODE_HASH: new_hash}
+        return result
+
+    with patch(
+        "custom_components.hcu_integration.alarm_control_panel.verify_alarm_code",
+        side_effect=verify_and_change_code,
+    ):
+        with pytest.raises(ServiceValidationError):
+            await panel.async_alarm_disarm(CODE)
+        client.async_set_zones_activation.assert_not_awaited()
+        await panel.async_alarm_disarm("8642")
+    client.async_set_zones_activation.assert_awaited_once()
+
+
+async def test_wrong_code_event_names_the_caller_of_a_queued_call(
+    hass: HomeAssistant, code_hash
+) -> None:
+    """A parallel call replaces _context; the event keeps the right user."""
+    panel, _client = _panel_with_code(hass, code_hash)
+    events: list[Event] = []
+    hass.bus.async_listen(EVENT_ALARM_CODE_INVALID, events.append)
+    await panel._code_check_lock.acquire()
+    panel.async_set_context(Context(user_id="first"))
+    task = hass.async_create_task(panel.async_alarm_disarm("0000"))
+    await asyncio.sleep(0)
+    panel.async_set_context(Context(user_id="second"))
+    panel._code_check_lock.release()
+    with pytest.raises(ServiceValidationError):
+        await task
+    await hass.async_block_till_done()
+    assert events[0].data["user_id"] == "first"
+
+
+# ---------------------------------------------------------------------------
+# Raw commands
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+async def raw_command_client(hass: HomeAssistant) -> MagicMock:
+    entry = _entry(hass, {})
+    client = MagicMock()
+    client.async_send_api_command = AsyncMock()
+    entry.runtime_data = SimpleNamespace(entities={}, client=client, _ha_bridge=None)
+    entry.mock_state(hass, ConfigEntryState.LOADED)
+    async_register_services(hass)
+    client.entry = entry
+    return client
+
+
+async def _raw_disarm(hass: HomeAssistant, user_id: str | None) -> None:
+    await hass.services.async_call(
+        DOMAIN,
+        SERVICE_SEND_API_COMMAND,
+        {
+            ATTR_PATH: "/hmip/home/security/setExtendedZonesActivation",
+            ATTR_BODY: {"zonesActivation": {"ABSENCE": False, "PRESENCE": False}},
+        },
+        blocking=True,
+        context=Context(user_id=user_id),
+    )
+
+
+async def test_raw_command_needs_an_admin_while_a_code_is_set(
+    hass: HomeAssistant,
+    hass_admin_user,
+    hass_read_only_user,
+    raw_command_client: MagicMock,
+    code_hash,
+) -> None:
+    """send_api_command could switch the zones and skip the code check."""
+    client = raw_command_client
+    entry = client.entry
+
+    # Without a code nothing changes for anybody.
+    await _raw_disarm(hass, hass_read_only_user.id)
+    assert client.async_send_api_command.await_count == 1
+
+    hass.config_entries.async_update_entry(
+        entry, options={**entry.options, CONF_ALARM_CODE_HASH: code_hash}
+    )
+    with pytest.raises(Unauthorized):
+        await _raw_disarm(hass, hass_read_only_user.id)
+    with pytest.raises(UnknownUser):
+        await _raw_disarm(hass, "no-such-user")
+    assert client.async_send_api_command.await_count == 1
+
+    # Admins and calls without a user (automations) still work.
+    await _raw_disarm(hass, hass_admin_user.id)
+    await _raw_disarm(hass, None)
+    assert client.async_send_api_command.await_count == 3
+
+
 # ---------------------------------------------------------------------------
 # Options flow
 # ---------------------------------------------------------------------------
@@ -310,7 +475,12 @@ async def test_options_set_code_stores_only_a_hash(hass: HomeAssistant) -> None:
     assert res["type"] is FlowResultType.CREATE_ENTRY
     assert CONF_ALARM_CODE not in res["data"]
     assert CONF_ALARM_CODE_CONFIRM not in res["data"]
-    assert CODE not in str(entry.options)
+    assert set(entry.options) == {
+        CONF_DEV,
+        CONF_ALARM_CODE_HASH,
+        CONF_ALARM_CODE_ARM_REQUIRED,
+    }
+    _assert_hash_format(entry.options[CONF_ALARM_CODE_HASH])
     assert verify_alarm_code(CODE, entry.options[CONF_ALARM_CODE_HASH])
     assert entry.options[CONF_ALARM_CODE_ARM_REQUIRED] is True
 

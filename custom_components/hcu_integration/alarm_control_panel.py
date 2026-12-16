@@ -13,7 +13,7 @@ from homeassistant.components.alarm_control_panel import (
     CodeFormat,
 )
 from homeassistant.const import ATTR_ENTITY_ID, Platform
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import Context, HomeAssistant, callback
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
@@ -86,10 +86,14 @@ class HcuAlarmControlPanel(HcuHomeBaseEntity, AlarmControlPanelEntity):
         # One check at a time, so parallel calls cannot try many codes before
         # the lockout counts them.
         self._code_check_lock = asyncio.Lock()
+        # Hash the counters belong to: only a new code resets them, not other
+        # option writes (a door lock PIN text entity also writes the options).
+        self._counted_code_hash: str | None = None
 
     async def async_added_to_hass(self) -> None:
         """Refresh the code settings when the options change (no reload)."""
         await super().async_added_to_hass()
+        self._counted_code_hash = self._code_hash
         self.async_on_remove(
             self.coordinator.config_entry.add_update_listener(
                 self._async_options_updated
@@ -97,8 +101,11 @@ class HcuAlarmControlPanel(HcuHomeBaseEntity, AlarmControlPanelEntity):
         )
 
     async def _async_options_updated(self, hass: HomeAssistant, entry: Any) -> None:
-        self._failed_code_attempts = 0
-        self._code_locked_until = 0.0
+        code_hash = self._code_hash
+        if code_hash != self._counted_code_hash:
+            self._counted_code_hash = code_hash
+            self._failed_code_attempts = 0
+            self._code_locked_until = 0.0
         self.async_write_ha_state()
 
     @property
@@ -128,14 +135,35 @@ class HcuAlarmControlPanel(HcuHomeBaseEntity, AlarmControlPanelEntity):
         The check runs here on the server, so a direct service or API call
         cannot skip it the way it could skip a code in a dashboard card.
         """
-        code_hash = self._code_hash
-        if code_hash is None or (arming and not self.code_arm_required):
+        # Taken now: a parallel call on this entity replaces ``_context``
+        # while this one waits for the lock.
+        context = self._context
+        if self._code_needed(arming=arming) is None:
             return
         async with self._code_check_lock:
-            await self._async_verify_code(code, code_hash, arming=arming)
+            # Read the settings inside the lock, so a call queued before a
+            # code change is checked against the new code.
+            code_hash = self._code_needed(arming=arming)
+            if code_hash is None:
+                return
+            await self._async_verify_code(
+                code, code_hash, arming=arming, context=context
+            )
+
+    def _code_needed(self, *, arming: bool) -> str | None:
+        """Return the hash to check against, or None if no code is needed."""
+        code_hash = self._code_hash
+        if code_hash is None or (arming and not self.code_arm_required):
+            return None
+        return code_hash
 
     async def _async_verify_code(
-        self, code: str | None, code_hash: str, *, arming: bool
+        self,
+        code: str | None,
+        code_hash: str,
+        *,
+        arming: bool,
+        context: Context | None,
     ) -> None:
         remaining = self._code_locked_until - time.monotonic()
         if remaining > 0:
@@ -148,7 +176,19 @@ class HcuAlarmControlPanel(HcuHomeBaseEntity, AlarmControlPanelEntity):
                 },
             )
 
-        if await self.hass.async_add_executor_job(verify_alarm_code, code, code_hash):
+        while True:
+            matches = await self.hass.async_add_executor_job(
+                verify_alarm_code, code, code_hash
+            )
+            current = self._code_needed(arming=arming)
+            if current is None:
+                # The code was removed while hashing: nothing to check anymore.
+                return
+            if current == code_hash:
+                break
+            # The code changed while hashing: check against the new one.
+            code_hash = current
+        if matches:
             self._failed_code_attempts = 0
             return
 
@@ -157,7 +197,6 @@ class HcuAlarmControlPanel(HcuHomeBaseEntity, AlarmControlPanelEntity):
         if locked:
             self._code_locked_until = time.monotonic() + ALARM_CODE_LOCKOUT_SECONDS
             self._failed_code_attempts = 0
-        context = self._context
         _LOGGER.warning(
             "Wrong alarm code for %s (user %s)%s",
             self.entity_id,

@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import aiohttp
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST
-from homeassistant.core import HomeAssistant
+from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.translation import async_get_translations
 import pytest
@@ -543,7 +543,10 @@ async def test_home_services_and_button_format_hcu_errors_in_en_and_de(
     )
     with pytest.raises(HomeAssistantError) as cmd_exc:
         await async_handle_send_api_command(
-            hass, SimpleNamespace(data={ATTR_PATH: "/hmip/bad", ATTR_BODY: {}})
+            hass,
+            SimpleNamespace(
+                context=Context(), data={ATTR_PATH: "/hmip/bad", ATTR_BODY: {}}
+            ),
         )
     assert "UNKNOWN_REQUEST" in cmd_exc.value.translation_placeholders["error"]
 
