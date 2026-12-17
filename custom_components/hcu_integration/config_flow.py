@@ -2316,27 +2316,35 @@ class HcuOptionsFlowHandler(OptionsFlow):
             code = (user_input.get(CONF_ALARM_CODE) or "").strip()
             confirm = (user_input.get(CONF_ALARM_CODE_CONFIRM) or "").strip()
             remove = bool(user_input.get(CONF_ALARM_CODE_REMOVE, False))
-            new_options = {**options}
-            new_options[CONF_ALARM_CODE_ARM_REQUIRED] = bool(
-                user_input.get(CONF_ALARM_CODE_ARM_REQUIRED, False)
-            )
+            new_hash: str | None = None
 
             if remove:
-                new_options.pop(CONF_ALARM_CODE_HASH, None)
-                new_options.pop(CONF_ALARM_CODE_ARM_REQUIRED, None)
+                pass
             elif code or confirm:
                 if not is_valid_alarm_code(code):
                     errors[CONF_ALARM_CODE] = "alarm_code_invalid_format"
                 elif code != confirm:
                     errors[CONF_ALARM_CODE_CONFIRM] = "alarm_code_mismatch"
                 else:
-                    new_options[
-                        CONF_ALARM_CODE_HASH
-                    ] = await self.hass.async_add_executor_job(hash_alarm_code, code)
+                    new_hash = await self.hass.async_add_executor_job(
+                        hash_alarm_code, code
+                    )
             elif not has_code:
                 errors[CONF_ALARM_CODE] = "alarm_code_required"
 
             if not errors:
+                # Copy the options only now, after hashing: other options (a
+                # door lock PIN text entity) may have changed in the meantime.
+                new_options = {**self.config_entry.options}
+                if remove:
+                    new_options.pop(CONF_ALARM_CODE_HASH, None)
+                    new_options.pop(CONF_ALARM_CODE_ARM_REQUIRED, None)
+                else:
+                    new_options[CONF_ALARM_CODE_ARM_REQUIRED] = bool(
+                        user_input.get(CONF_ALARM_CODE_ARM_REQUIRED, False)
+                    )
+                    if new_hash is not None:
+                        new_options[CONF_ALARM_CODE_HASH] = new_hash
                 return self.async_create_entry(title="", data=new_options)
 
         schema: dict[Any, Any] = {

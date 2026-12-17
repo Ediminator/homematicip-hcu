@@ -486,6 +486,38 @@ async def test_options_set_code_stores_only_a_hash(hass: HomeAssistant) -> None:
 
 
 @pytest.mark.usefixtures("mock_setup_entry")
+async def test_options_keep_a_pin_changed_while_hashing(hass: HomeAssistant) -> None:
+    """A door lock PIN written during hashing must not be overwritten."""
+    entry = _entry(hass, {CONF_DEVICE_PINS: {"lock-1": "1111"}})
+    form = await _open_step(hass, entry)
+    real_hash = hash_alarm_code
+
+    def hash_while_pin_changes(code: str) -> str:
+        # The test harness runs executor jobs inline on the event loop thread,
+        # so the entry can be updated here, in the middle of the hashing step.
+        hass.config_entries.async_update_entry(
+            entry, options={**entry.options, CONF_DEVICE_PINS: {"lock-1": "2222"}}
+        )
+        return real_hash(code)
+
+    with patch(
+        "custom_components.hcu_integration.config_flow.hash_alarm_code",
+        side_effect=hash_while_pin_changes,
+    ):
+        res = await hass.config_entries.options.async_configure(
+            form["flow_id"],
+            user_input={
+                CONF_ALARM_CODE: CODE,
+                CONF_ALARM_CODE_CONFIRM: CODE,
+                CONF_ALARM_CODE_ARM_REQUIRED: False,
+            },
+        )
+    assert res["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options[CONF_DEVICE_PINS] == {"lock-1": "2222"}
+    assert verify_alarm_code(CODE, entry.options[CONF_ALARM_CODE_HASH])
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
 @pytest.mark.parametrize(
     ("user_input", "field", "error"),
     [
