@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import math
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -427,3 +428,66 @@ async def test_fan_ignores_missing_or_invalid_restored_data(
         "fan-dev-1", 1, VENTILATION_STATE_ON
     )
     client.async_set_ventilation_level.assert_not_awaited()
+
+
+async def test_fan_ignores_stale_speed_completion_when_overlapping(
+    hass: HomeAssistant,
+) -> None:
+    """An older in-flight set_percentage finishing last cannot overwrite a newer speed."""
+    fan, _, client = _create_fan(hass)
+    release_first = asyncio.Event()
+    first_started = asyncio.Event()
+
+    async def delayed_set_level(
+        _device_id: str, _channel_index: int, level: float
+    ) -> None:
+        if level == 0.3:
+            first_started.set()
+            await release_first.wait()
+
+    client.async_set_ventilation_level.side_effect = delayed_set_level
+
+    first_task = asyncio.create_task(fan.async_set_percentage(30))
+    await first_started.wait()
+
+    # Newer command starts and completes while the older one is still in flight.
+    await fan.async_set_percentage(80)
+    assert fan.extra_restore_state_data == HcuFanStoredData(80)
+
+    # Older command finishes afterwards; remembered speed stays at 80%.
+    release_first.set()
+    await first_task
+    assert fan.extra_restore_state_data == HcuFanStoredData(80)
+
+    client.async_set_ventilation_level.side_effect = None
+    client.async_set_ventilation_level.reset_mock()
+    await fan.async_turn_on()
+    client.async_set_ventilation_level.assert_awaited_once_with("fan-dev-1", 1, 0.8)
+
+
+async def test_fan_records_earlier_speed_if_newer_overlapping_command_fails(
+    hass: HomeAssistant,
+) -> None:
+    """If a newer overlapping speed command fails, an older accepted command still records."""
+    fan, _, client = _create_fan(hass)
+    release_first = asyncio.Event()
+    first_started = asyncio.Event()
+
+    async def set_level(_device_id: str, _channel_index: int, level: float) -> None:
+        if level == 0.3:
+            first_started.set()
+            await release_first.wait()
+            return
+        raise HcuApiError("busy")
+
+    client.async_set_ventilation_level.side_effect = set_level
+
+    first_task = asyncio.create_task(fan.async_set_percentage(30))
+    await first_started.wait()
+
+    with pytest.raises(HomeAssistantError):
+        await fan.async_set_percentage(80)
+
+    release_first.set()
+    await first_task
+    assert fan.extra_restore_state_data == HcuFanStoredData(30)

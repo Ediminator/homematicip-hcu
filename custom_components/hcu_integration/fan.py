@@ -79,12 +79,16 @@ class HcuFan(RestoreEntity, HcuBaseEntity, FanEntity):
             self._set_channel_index_name("hcu_fan", self._channel_index)
         self._attr_unique_id = f"{self._device_id}_{self._channel_index}_fan"
         self._last_percentage: int | None = None
+        self._speed_command_seq = 0
+        self._applied_speed_seq = 0
         self._remember_current_percentage()
 
     def _remember_current_percentage(self) -> None:
         """Record the current speed when the fan is running at a non-zero level."""
         pct = self.percentage
         if pct is not None and pct > 0:
+            self._speed_command_seq += 1
+            self._applied_speed_seq = self._speed_command_seq
             self._last_percentage = pct
 
     async def async_added_to_hass(self) -> None:
@@ -161,6 +165,8 @@ class HcuFan(RestoreEntity, HcuBaseEntity, FanEntity):
         if percentage <= 0:
             await self.async_turn_off()
             return
+        self._speed_command_seq += 1
+        cmd_seq = self._speed_command_seq
         clamped = min(100, percentage)
         level = clamped / 100.0
         await self._async_run_command(
@@ -169,7 +175,9 @@ class HcuFan(RestoreEntity, HcuBaseEntity, FanEntity):
             ),
             "set ventilation level",
         )
-        self._last_percentage = clamped
+        if cmd_seq > self._applied_speed_seq:
+            self._applied_speed_seq = cmd_seq
+            self._last_percentage = clamped
 
     async def async_turn_on(
         self,
