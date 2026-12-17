@@ -81,9 +81,10 @@ class HcuFan(RestoreEntity, HcuBaseEntity, FanEntity):
         self._attr_unique_id = f"{self._device_id}_{self._channel_index}_fan"
         self._last_percentage: int | None = None
         self._last_observed_percentage: int | None = None
-        # Serializes speed writes on this fan (other fans still run in parallel)
-        # so queued commands acquire their sequence number only when sent.
-        self._speed_lock = asyncio.Lock()
+        # Serializes commands on this fan (other fans still run in parallel) so
+        # speed writes, turn_on, and turn_off stay in FIFO call order and queued
+        # speed writes allocate their sequence number only when sent.
+        self._command_lock = asyncio.Lock()
         self._speed_command_seq = 0
         self._applied_speed_seq = 0
         self._remember_current_percentage()
@@ -168,25 +169,38 @@ class HcuFan(RestoreEntity, HcuBaseEntity, FanEntity):
             self.async_write_ha_state()
             raise command_failed(self.entity_id, err) from err
 
-    async def async_set_percentage(self, percentage: int) -> None:
-        """Set the speed of the fan, as a percentage."""
-        if percentage <= 0:
-            await self.async_turn_off()
-            return
+    async def _async_set_percentage_locked(self, percentage: int) -> None:
+        """Send a non-zero ventilation level while holding _command_lock."""
         clamped = min(100, percentage)
         level = clamped / 100.0
-        async with self._speed_lock:
-            self._speed_command_seq += 1
-            cmd_seq = self._speed_command_seq
-            await self._async_run_command(
-                self._client.async_set_ventilation_level(
-                    self._device_id, self._channel_index, level
-                ),
-                "set ventilation level",
-            )
-            if cmd_seq > self._applied_speed_seq:
-                self._applied_speed_seq = cmd_seq
-                self._last_percentage = clamped
+        self._speed_command_seq += 1
+        cmd_seq = self._speed_command_seq
+        await self._async_run_command(
+            self._client.async_set_ventilation_level(
+                self._device_id, self._channel_index, level
+            ),
+            "set ventilation level",
+        )
+        if cmd_seq > self._applied_speed_seq:
+            self._applied_speed_seq = cmd_seq
+            self._last_percentage = clamped
+
+    async def _async_turn_off_locked(self) -> None:
+        """Send NO_VENTILATION while holding _command_lock."""
+        await self._async_run_command(
+            self._client.async_set_ventilation_state(
+                self._device_id, self._channel_index, VENTILATION_STATE_OFF
+            ),
+            "turn off",
+        )
+
+    async def async_set_percentage(self, percentage: int) -> None:
+        """Set the speed of the fan, as a percentage."""
+        async with self._command_lock:
+            if percentage <= 0:
+                await self._async_turn_off_locked()
+                return
+            await self._async_set_percentage_locked(percentage)
 
     async def async_turn_on(
         self,
@@ -195,24 +209,24 @@ class HcuFan(RestoreEntity, HcuBaseEntity, FanEntity):
         **kwargs: Any,
     ) -> None:
         """Turn on the fan."""
-        if percentage is not None:
-            await self.async_set_percentage(percentage)
-            return
-        if self._last_percentage is not None:
-            await self.async_set_percentage(self._last_percentage)
-            return
-        await self._async_run_command(
-            self._client.async_set_ventilation_state(
-                self._device_id, self._channel_index, VENTILATION_STATE_ON
-            ),
-            "turn on",
-        )
+        async with self._command_lock:
+            if percentage is not None:
+                if percentage <= 0:
+                    await self._async_turn_off_locked()
+                    return
+                await self._async_set_percentage_locked(percentage)
+                return
+            if self._last_percentage is not None:
+                await self._async_set_percentage_locked(self._last_percentage)
+                return
+            await self._async_run_command(
+                self._client.async_set_ventilation_state(
+                    self._device_id, self._channel_index, VENTILATION_STATE_ON
+                ),
+                "turn on",
+            )
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn off the fan."""
-        await self._async_run_command(
-            self._client.async_set_ventilation_state(
-                self._device_id, self._channel_index, VENTILATION_STATE_OFF
-            ),
-            "turn off",
-        )
+        async with self._command_lock:
+            await self._async_turn_off_locked()

@@ -458,7 +458,7 @@ async def test_fan_serializes_queued_speeds_with_intermediate_hcu_echo(
     await asyncio.sleep(0)
     assert not second_started.is_set()
 
-    # HCU reports 30% while 80% is queued behind _speed_lock.
+    # HCU reports 30% while 80% is queued behind _command_lock.
     fan._channel["ventilationState"] = VENTILATION_STATE_ON
     fan._channel["ventilationLevel"] = 0.3
     fan._handle_coordinator_update()
@@ -635,3 +635,46 @@ async def test_fan_changed_app_speed_during_wait_wins_over_delayed_reply(
     client.async_set_ventilation_level.reset_mock()
     await fan.async_turn_on()
     client.async_set_ventilation_level.assert_awaited_once_with("fan-dev-1", 1, 0.4)
+
+
+async def test_fan_turn_off_stays_after_queued_speed_commands(
+    hass: HomeAssistant,
+) -> None:
+    """Turn-off is serialized behind queued speeds so a queued speed cannot restart the fan."""
+    fan, _, client = _create_fan(hass)
+    release_first = asyncio.Event()
+    first_started = asyncio.Event()
+    call_order: list[tuple[str, object]] = []
+
+    async def set_level(_device_id: str, _channel_index: int, level: float) -> None:
+        call_order.append(("level", level))
+        if level == 0.3:
+            first_started.set()
+            await release_first.wait()
+
+    async def set_state(_device_id: str, _channel_index: int, state: str) -> None:
+        call_order.append(("state", state))
+
+    client.async_set_ventilation_level.side_effect = set_level
+    client.async_set_ventilation_state.side_effect = set_state
+
+    first_task = asyncio.create_task(fan.async_set_percentage(30))
+    await first_started.wait()
+
+    second_task = asyncio.create_task(fan.async_set_percentage(80))
+    await asyncio.sleep(0)
+    off_task = asyncio.create_task(fan.async_turn_off())
+    await asyncio.sleep(0)
+
+    # Neither the queued 80% nor turn_off has bypassed the active 30% command.
+    assert call_order == [("level", 0.3)]
+
+    release_first.set()
+    await asyncio.gather(first_task, second_task, off_task)
+
+    assert call_order == [
+        ("level", 0.3),
+        ("level", 0.8),
+        ("state", VENTILATION_STATE_OFF),
+    ]
+    assert fan.extra_restore_state_data == HcuFanStoredData(80)
