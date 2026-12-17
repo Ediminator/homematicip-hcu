@@ -107,6 +107,7 @@ async def test_set_rule_state_success() -> None:
     )
 
 
+@pytest.mark.usefixtures("hass")
 async def test_activate_party_mode_entity_incompatible_or_value_error() -> None:
     """Test async_handle_activate_party_mode with entity missing method and ValueError."""
     hass, coordinator, _ = _make_hass_with_client()

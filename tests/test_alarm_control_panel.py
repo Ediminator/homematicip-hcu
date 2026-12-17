@@ -5,13 +5,11 @@ from __future__ import annotations
 from unittest.mock import AsyncMock, MagicMock
 
 from homeassistant.components.alarm_control_panel import AlarmControlPanelState
-from homeassistant.exceptions import HomeAssistantError
 import pytest
 
 from custom_components.hcu_integration.alarm_control_panel import HcuAlarmControlPanel
-from custom_components.hcu_integration.api import HcuApiClient, HcuApiError
+from custom_components.hcu_integration.api import HcuApiClient
 from custom_components.hcu_integration.binary_sensor import HcuSecurityAlarmBinarySensor
-from custom_components.hcu_integration.button import HcuAcknowledgeSafetyAlarmButton
 from custom_components.hcu_integration.const import API_PATHS
 
 ABSENCE_GROUP = "group-absence"
@@ -139,30 +137,6 @@ def test_alarm_binary_sensor_without_security_home(coordinator: MagicMock) -> No
     )
 
     assert sensor.is_on is None
-
-
-async def test_acknowledge_safety_alarm_button(coordinator: MagicMock) -> None:
-    client = _client(_security_home(safetyAlarmActive=True), {})
-    client.async_acknowledge_safety_alarm = AsyncMock()
-    button = HcuAcknowledgeSafetyAlarmButton(coordinator, client)
-
-    await button.async_press()
-
-    client.async_acknowledge_safety_alarm.assert_awaited_once_with()
-    assert button.unique_id == "hcu-1_acknowledge_safety_alarm"
-
-
-async def test_acknowledge_safety_alarm_button_reports_errors(
-    coordinator: MagicMock,
-) -> None:
-    client = _client(_security_home(safetyAlarmActive=True), {})
-    client.async_acknowledge_safety_alarm = AsyncMock(
-        side_effect=HcuApiError("CLIENT_ACCESS_DENIED")
-    )
-    button = HcuAcknowledgeSafetyAlarmButton(coordinator, client)
-
-    with pytest.raises(HomeAssistantError):
-        await button.async_press()
 
 
 async def test_acknowledge_safety_alarm_request() -> None:

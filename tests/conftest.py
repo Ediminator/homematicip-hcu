@@ -18,9 +18,14 @@ from custom_components.hcu_integration.const import AUTH_TYPE_PLUGIN, DOMAIN
 
 
 @pytest.fixture(autouse=True)
-def auto_enable_custom_integrations(enable_custom_integrations: None) -> None:
-    """Allow Home Assistant to load custom_components/hcu_integration in every test."""
-    return
+def auto_enable_custom_integrations(request: pytest.FixtureRequest) -> None:
+    """Allow Home Assistant to load custom_components/hcu_integration when hass is used.
+
+    Tests that format translated HomeAssistantError/ServiceValidationError
+    instances without a hass argument must still mark usefixtures("hass").
+    """
+    if "hass" in request.fixturenames:
+        request.getfixturevalue("enable_custom_integrations")
 
 
 @pytest.fixture

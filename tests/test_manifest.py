@@ -19,21 +19,19 @@ def _load_manifest() -> dict[str, Any]:
     return json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
 
 
-def test_manifest_declares_category_and_loggers() -> None:
-    """Verify manifest.json declares the Marketplace category and getmac logger."""
+def test_manifest_declares_category() -> None:
+    """Verify manifest.json declares the Marketplace category."""
     manifest = _load_manifest()
 
     assert manifest["categories"] == ["hubs_protocols.smart_home_hubs"]
-    assert manifest["loggers"] == ["getmac"]
 
 
 def test_manifest_loggers_match_the_library() -> None:
-    """Verify every manifest logger name matches the getmac logger name."""
+    """Verify manifest loggers match the getmac logger name exactly."""
     manifest = _load_manifest()
     loggers = manifest["loggers"]
 
-    assert loggers
-    assert all(name == getmac.getmac.log.name for name in loggers)
+    assert loggers == [getmac.getmac.log.name]
 
 
 def test_manifest_keys_are_sorted() -> None:

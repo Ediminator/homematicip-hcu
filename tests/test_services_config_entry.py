@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import logging
 from pathlib import Path
-import re
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
@@ -624,15 +623,12 @@ def test_services_yaml_offers_the_field_on_home_wide_actions_only() -> None:
         assert "config_entry_id" not in fields, action
 
 
-def test_field_and_errors_are_translated() -> None:
-    """T13: strings.json, en.json, and de.json translate the field and 3 exceptions."""
-    expected_exceptions = {
-        "service_config_entry_not_found": {"config_entry_id"},
-        "service_config_entry_wrong_domain": {"title"},
-        "service_config_entry_not_loaded": {"title"},
-    }
-    placeholder_re = re.compile(r"\{([a-zA-Z0-9_]+)\}")
+def test_field_is_translated() -> None:
+    """T13: strings.json, en.json, and de.json translate the config_entry_id field.
 
+    The three service_config_entry_* exceptions and their placeholders are
+    covered by test_exception_translation_keys_exist_in_all_translations.
+    """
     for rel_path in ("strings.json", "translations/en.json", "translations/de.json"):
         data = json.loads((INTEGRATION_DIR / rel_path).read_text(encoding="utf-8"))
 
@@ -643,11 +639,4 @@ def test_field_and_errors_are_translated() -> None:
             assert isinstance(field_strings.get("description"), str)
             assert field_strings["description"].strip(), (
                 f"{rel_path}:{action}.description"
-            )
-
-        for key, expected_placeholders in expected_exceptions.items():
-            msg = data["exceptions"][key]["message"]
-            assert isinstance(msg, str) and msg.strip(), f"{rel_path}:{key}"
-            assert set(placeholder_re.findall(msg)) == expected_placeholders, (
-                f"{rel_path}:{key}"
             )
