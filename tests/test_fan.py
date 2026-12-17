@@ -7,9 +7,12 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from homeassistant.components.fan import FanEntityFeature
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, State
 from homeassistant.exceptions import HomeAssistantError
 import pytest
+from pytest_homeassistant_custom_component.common import (
+    mock_restore_cache_with_extra_data,
+)
 
 from custom_components.hcu_integration.api import HcuApiClient, HcuApiError
 from custom_components.hcu_integration.const import (
@@ -17,7 +20,11 @@ from custom_components.hcu_integration.const import (
     VENTILATION_STATE_OFF,
     VENTILATION_STATE_ON,
 )
-from custom_components.hcu_integration.fan import HcuFan, async_setup_entry
+from custom_components.hcu_integration.fan import (
+    HcuFan,
+    HcuFanStoredData,
+    async_setup_entry,
+)
 
 
 def _create_fan(
@@ -284,3 +291,139 @@ async def test_api_client_ventilation_commands(api_client: HcuApiClient) -> None
             1,
             {"ventilationState": VENTILATION_STATE_ON},
         )
+
+
+async def test_fan_resumes_last_percentage_after_turn_off(hass: HomeAssistant) -> None:
+    """Bare turn_on resumes the last non-zero speed after turn_off and when already on."""
+    fan, _, client = _create_fan(
+        hass,
+        channel_data={
+            "ventilationState": VENTILATION_STATE_ON,
+            "ventilationLevel": 0.75,
+        },
+    )
+    assert fan.extra_restore_state_data == HcuFanStoredData(75)
+    assert fan.extra_restore_state_data.as_dict() == {"last_percentage": 75}
+
+    # Bare turn_on while already running keeps the live speed instead of jumping to 100%.
+    await fan.async_turn_on()
+    client.async_set_ventilation_level.assert_awaited_once_with("fan-dev-1", 1, 0.75)
+    client.async_set_ventilation_state.assert_not_awaited()
+
+    # Turning off keeps the remembered speed; bare turn_on resumes 75%.
+    client.async_set_ventilation_level.reset_mock()
+    await fan.async_turn_off()
+    client.async_set_ventilation_state.assert_awaited_once_with(
+        "fan-dev-1", 1, VENTILATION_STATE_OFF
+    )
+    fan._channel["ventilationState"] = VENTILATION_STATE_OFF
+    fan._channel["ventilationLevel"] = 0.0
+    fan._handle_coordinator_update()
+    assert fan.extra_restore_state_data == HcuFanStoredData(75)
+
+    client.async_set_ventilation_state.reset_mock()
+    await fan.async_turn_on()
+    client.async_set_ventilation_level.assert_awaited_once_with("fan-dev-1", 1, 0.75)
+    client.async_set_ventilation_state.assert_not_awaited()
+
+
+async def test_fan_updates_remembered_speed_from_coordinator_and_commands(
+    hass: HomeAssistant,
+) -> None:
+    """Coordinator updates and accepted set_percentage calls update the remembered speed."""
+    fan, coordinator, client = _create_fan(hass)
+    assert fan.extra_restore_state_data is None
+
+    # Unrelated device update leaves remembered speed untouched.
+    coordinator.data = {"other-dev": {}}
+    fan._handle_coordinator_update()
+    assert fan.extra_restore_state_data is None
+
+    # App-originated speed change is captured on coordinator update.
+    coordinator.data = {"fan-dev-1": fan._device}
+    fan._channel["ventilationState"] = VENTILATION_STATE_ON
+    fan._channel["ventilationLevel"] = 0.4
+    fan._handle_coordinator_update()
+    assert fan.extra_restore_state_data == HcuFanStoredData(40)
+
+    # Failed set_percentage does not overwrite the remembered speed.
+    client.async_set_ventilation_level.side_effect = HcuApiError("busy")
+    with pytest.raises(HomeAssistantError):
+        await fan.async_set_percentage(90)
+    assert fan.extra_restore_state_data == HcuFanStoredData(40)
+
+    # Successful set_percentage updates the remembered speed immediately (clamped to 100).
+    client.async_set_ventilation_level.side_effect = None
+    await fan.async_set_percentage(120)
+    assert fan.extra_restore_state_data == HcuFanStoredData(100)
+
+
+async def test_fan_restores_last_percentage_across_restart(
+    hass: HomeAssistant,
+) -> None:
+    """RestoreEntity recovers the last non-zero speed when the fan starts off."""
+    mock_restore_cache_with_extra_data(
+        hass, ((State("fan.dryer_fan", "off"), {"last_percentage": 65}),)
+    )
+    fan, _, client = _create_fan(hass)
+    assert fan.extra_restore_state_data is None
+
+    await fan.async_added_to_hass()
+    assert fan.extra_restore_state_data == HcuFanStoredData(65)
+
+    await fan.async_turn_on()
+    client.async_set_ventilation_level.assert_awaited_once_with("fan-dev-1", 1, 0.65)
+    client.async_set_ventilation_state.assert_not_awaited()
+
+
+async def test_fan_live_speed_takes_precedence_over_restored_data(
+    hass: HomeAssistant,
+) -> None:
+    """When the fan is already running at startup, live HCU speed wins over cached speed."""
+    mock_restore_cache_with_extra_data(
+        hass, ((State("fan.dryer_fan", "off"), {"last_percentage": 75}),)
+    )
+    fan, _, _ = _create_fan(
+        hass,
+        channel_data={
+            "ventilationState": VENTILATION_STATE_ON,
+            "ventilationLevel": 0.4,
+        },
+    )
+
+    await fan.async_added_to_hass()
+    assert fan.extra_restore_state_data == HcuFanStoredData(40)
+
+
+@pytest.mark.parametrize(
+    "cached_extra",
+    [
+        None,
+        {},
+        {"last_percentage": 0},
+        {"last_percentage": 101},
+        {"last_percentage": -10},
+        {"last_percentage": True},
+        {"last_percentage": False},
+        {"last_percentage": "75"},
+    ],
+)
+async def test_fan_ignores_missing_or_invalid_restored_data(
+    hass: HomeAssistant,
+    cached_extra: dict | None,
+) -> None:
+    """Missing or corrupt restored extra data falls back cleanly to setVentilationState."""
+    if cached_extra is not None:
+        mock_restore_cache_with_extra_data(
+            hass, ((State("fan.dryer_fan", "off"), cached_extra),)
+        )
+    fan, _, client = _create_fan(hass)
+
+    await fan.async_added_to_hass()
+    assert fan.extra_restore_state_data is None
+
+    await fan.async_turn_on()
+    client.async_set_ventilation_state.assert_awaited_once_with(
+        "fan-dev-1", 1, VENTILATION_STATE_ON
+    )
+    client.async_set_ventilation_level.assert_not_awaited()

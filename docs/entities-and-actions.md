@@ -59,7 +59,7 @@ Created for garden watering channels and irrigation valves.
 
 ### Fan (`fan`)
 Created for universal actuator channels (`UNIVERSAL_ACTUATOR_CHANNEL`, such as the HmIP-WUA) configured with the `VENTILATION_ACTUATOR` channel role.
-- **Speed Control**: Continuous ventilation control (`0-100%`) plus `turn_on` and `turn_off`.
+- **Speed Control**: Continuous ventilation control (`0-100%`) plus `turn_on` and `turn_off`. Turning the fan on without a percentage resumes the last non-zero speed (restored across Home Assistant restarts), falling back to the HCU default when no previous speed is known.
 - **Role Switching**: Changing the channel role in the Homematic IP app (for example between `DIMMING_ACTUATOR` and `VENTILATION_ACTUATOR`) automatically reloads the integration to expose the matching `light` or `fan` entity.
 
 ### Binary Sensor (`binary_sensor`)

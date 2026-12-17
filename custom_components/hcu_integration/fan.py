@@ -4,14 +4,16 @@
 from __future__ import annotations
 
 from collections.abc import Coroutine
+from dataclasses import dataclass
 import logging
 import math
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.components.fan import FanEntity, FanEntityFeature
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 
 from .api import HcuApiClient, HcuApiError
 from .const import VENTILATION_STATE_OFF, VENTILATION_STATE_ON
@@ -40,7 +42,18 @@ async def async_setup_entry(
         async_add_entities(entities)
 
 
-class HcuFan(HcuBaseEntity, FanEntity):
+@dataclass
+class HcuFanStoredData(ExtraStoredData):
+    """Last non-zero fan speed kept across restarts and reloads."""
+
+    last_percentage: int
+
+    def as_dict(self) -> dict[str, Any]:
+        """Return the stored percentage as a dict."""
+        return {"last_percentage": self.last_percentage}
+
+
+class HcuFan(RestoreEntity, HcuBaseEntity, FanEntity):
     """Fan entity for a Homematic IP HCU ventilation actuator channel."""
 
     PLATFORM = Platform.FAN
@@ -65,6 +78,39 @@ class HcuFan(HcuBaseEntity, FanEntity):
         if not channel_label and self._get_same_type_channel_count() > 1:
             self._set_channel_index_name("hcu_fan", self._channel_index)
         self._attr_unique_id = f"{self._device_id}_{self._channel_index}_fan"
+        self._last_percentage: int | None = None
+        self._remember_current_percentage()
+
+    def _remember_current_percentage(self) -> None:
+        """Record the current speed when the fan is running at a non-zero level."""
+        pct = self.percentage
+        if pct is not None and pct > 0:
+            self._last_percentage = pct
+
+    async def async_added_to_hass(self) -> None:
+        """Restore the last non-zero speed when the fan starts off."""
+        await super().async_added_to_hass()
+        if self._last_percentage is not None:
+            return
+        if (last := await self.async_get_last_extra_data()) is None:
+            return
+        raw = last.as_dict().get("last_percentage")
+        if isinstance(raw, int) and not isinstance(raw, bool) and 1 <= raw <= 100:
+            self._last_percentage = raw
+
+    @property
+    def extra_restore_state_data(self) -> HcuFanStoredData | None:
+        """Return the last non-zero speed for Home Assistant state restoration."""
+        if self._last_percentage is None:
+            return None
+        return HcuFanStoredData(self._last_percentage)
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        """Handle updated data from the coordinator."""
+        if self._device_id in self.coordinator.data:
+            self._remember_current_percentage()
+        super()._handle_coordinator_update()
 
     def _read_ventilation_level(self) -> float | None:
         """Return ventilationLevel as a finite float, or None if missing/invalid."""
@@ -115,13 +161,15 @@ class HcuFan(HcuBaseEntity, FanEntity):
         if percentage <= 0:
             await self.async_turn_off()
             return
-        level = min(100, percentage) / 100.0
+        clamped = min(100, percentage)
+        level = clamped / 100.0
         await self._async_run_command(
             self._client.async_set_ventilation_level(
                 self._device_id, self._channel_index, level
             ),
             "set ventilation level",
         )
+        self._last_percentage = clamped
 
     async def async_turn_on(
         self,
@@ -132,6 +180,12 @@ class HcuFan(HcuBaseEntity, FanEntity):
         """Turn on the fan."""
         if percentage is not None:
             await self.async_set_percentage(percentage)
+            return
+        target_percentage = (
+            self.percentage if self.is_on and self.percentage else self._last_percentage
+        )
+        if target_percentage is not None:
+            await self.async_set_percentage(target_percentage)
             return
         await self._async_run_command(
             self._client.async_set_ventilation_state(
