@@ -94,6 +94,8 @@ The integration discovers switch channels, dimmers, colored lights, and notifica
 | `DIMMER_CHANNEL` | `light` | `HcuConfigRampTime` (number) | Dimmer actuator supporting brightness control. |
 | `MULTI_MODE_INPUT_DIMMER_CHANNEL` | `light` | `HcuConfigRampTime` (number) | Multi-mode dimmer input channel. |
 | `UNIVERSAL_DIMMING_CHANNEL` | `light` | `HcuConfigRampTime` (number) | Universal dimming actuator channel (e.g., HmIP-UDI-PB2). |
+| `UNIVERSAL_ACTUATOR_CHANNEL` (`DIMMING_ACTUATOR` role) | `light` | `HcuConfigRampTime` (number) | Universal actuator channel configured as a dimmer (e.g., HmIP-WUA). |
+| `UNIVERSAL_ACTUATOR_CHANNEL` (`VENTILATION_ACTUATOR` role) | `fan` | None | Universal actuator channel configured for continuous 0-100% ventilation control (e.g., HmIP-WUA). |
 | `UNIVERSAL_LIGHT_CHANNEL` | `light` | `HcuConfigRampTime` (number) | Universal lighting channel. |
 | `NOTIFICATION_LIGHT_CHANNEL` | `light` | `HcuConfigRampTime` (number) | Notification light with color and signal support. |
 | `NOTIFICATION_MP3_SOUND_CHANNEL` | `light` | `HcuConfigRampTime` (number) | Combination light and MP3 acoustic signal channel. |
@@ -110,6 +112,7 @@ The integration discovers switch channels, dimmers, colored lights, and notifica
 - Plugs and switches: HmIP-PS, HmIP-PSM, HmIP-PSM-2
 - Wall and flush actuators: HmIP-BSM, HmIP-FSI16, HmIP-DRSI1
 - Dimmers: HmIP-BDT, HmIP-DRDI3, HmIP-UDI-PB2
+- Universal actuators (dimming and ventilation): HmIP-WUA
 - Lighting and signals: HmIP-BSL, HmIP-MP3P
 
 ---

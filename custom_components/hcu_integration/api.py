@@ -38,6 +38,7 @@ from .const import (
     PLUGIN_ID,
     PLUGIN_ISSUE_TRACKER_URL,
     PLUGIN_VERSION,
+    VENTILATION_STATE_OFF,
     WEBSOCKET_HEARTBEAT_INTERVAL,
     WEBSOCKET_RECEIVE_TIMEOUT,
 )
@@ -742,6 +743,21 @@ class HcuApiClient:
                     ("light_off", "dim_level", "light_color", "optical_signal"),
                 )
             return ("switch_state", ("light_off",))
+
+        if action == "setVentilationLevel":
+            level = body.get("ventilationLevel") if body else None
+            if (
+                isinstance(level, (int, float))
+                and not isinstance(level, bool)
+                and level == 0
+            ):
+                return ("ventilation_off", ("ventilation_level", "ventilation_state"))
+            return ("ventilation_level", ("ventilation_off", "ventilation_state"))
+
+        if action == "setVentilationState":
+            if body and body.get("ventilationState") == VENTILATION_STATE_OFF:
+                return ("ventilation_state", ("ventilation_off", "ventilation_level"))
+            return ("ventilation_state", ("ventilation_off",))
 
         if action == "stop":
             return ("shading_stop", ("shading_level", "shading_tilt"))
@@ -2546,6 +2562,34 @@ class HcuApiClient:
             ramp_time if ramp_time is not None else on_time,
         )
         await self.async_device_control(api_path, device_id, channel_index, body)
+
+    async def async_set_ventilation_level(
+        self,
+        device_id: str,
+        channel_index: int,
+        ventilation_level: float,
+    ) -> None:
+        """Set the ventilation level (0.0-1.0) for a ventilation actuator channel."""
+        await self.async_device_control(
+            API_PATHS["SET_VENTILATION_LEVEL"],
+            device_id,
+            channel_index,
+            {"ventilationLevel": ventilation_level},
+        )
+
+    async def async_set_ventilation_state(
+        self,
+        device_id: str,
+        channel_index: int,
+        ventilation_state: str,
+    ) -> None:
+        """Set the ventilation state (VENTILATION or NO_VENTILATION) for a channel."""
+        await self.async_device_control(
+            API_PATHS["SET_VENTILATION_STATE"],
+            device_id,
+            channel_index,
+            {"ventilationState": ventilation_state},
+        )
 
     async def async_set_color_temperature(
         self,

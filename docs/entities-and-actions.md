@@ -57,6 +57,11 @@ Created in App User and DualBridge mode for each `ALARM_SWITCHING` group that co
 Created for garden watering channels and irrigation valves.
 - Supports open and close controls with flow rate and volume monitoring.
 
+### Fan (`fan`)
+Created for universal actuator channels (`UNIVERSAL_ACTUATOR_CHANNEL`, such as the HmIP-WUA) configured with the `VENTILATION_ACTUATOR` channel role.
+- **Speed Control**: Continuous ventilation control (`0-100%`) plus `turn_on` and `turn_off`.
+- **Role Switching**: Changing the channel role in the Homematic IP app (for example between `DIMMING_ACTUATOR` and `VENTILATION_ACTUATOR`) automatically reloads the integration to expose the matching `light` or `fan` entity.
+
 ### Binary Sensor (`binary_sensor`)
 Created for discrete states:
 - **Doors and Windows**: Device classes `door` and `window`.
