@@ -430,34 +430,52 @@ async def test_fan_ignores_missing_or_invalid_restored_data(
     client.async_set_ventilation_level.assert_not_awaited()
 
 
-async def test_fan_ignores_stale_speed_completion_when_overlapping(
+async def test_fan_serializes_queued_speeds_with_intermediate_hcu_echo(
     hass: HomeAssistant,
 ) -> None:
-    """An older in-flight set_percentage finishing last cannot overwrite a newer speed."""
+    """A queued speed command still records even when HCU echoes the earlier speed."""
     fan, _, client = _create_fan(hass)
     release_first = asyncio.Event()
     first_started = asyncio.Event()
+    second_started = asyncio.Event()
+    release_second = asyncio.Event()
 
-    async def delayed_set_level(
-        _device_id: str, _channel_index: int, level: float
-    ) -> None:
+    async def set_level(_device_id: str, _channel_index: int, level: float) -> None:
         if level == 0.3:
             first_started.set()
             await release_first.wait()
+        elif level == 0.8:
+            second_started.set()
+            await release_second.wait()
 
-    client.async_set_ventilation_level.side_effect = delayed_set_level
+    client.async_set_ventilation_level.side_effect = set_level
 
     first_task = asyncio.create_task(fan.async_set_percentage(30))
     await first_started.wait()
 
-    # Newer command starts and completes while the older one is still in flight.
-    await fan.async_set_percentage(80)
-    assert fan.extra_restore_state_data == HcuFanStoredData(80)
+    # Queue 80% behind 30% while 30% is still running.
+    second_task = asyncio.create_task(fan.async_set_percentage(80))
+    await asyncio.sleep(0)
+    assert not second_started.is_set()
 
-    # Older command finishes afterwards; remembered speed stays at 80%.
+    # HCU reports 30% while 80% is queued behind _speed_lock.
+    fan._channel["ventilationState"] = VENTILATION_STATE_ON
+    fan._channel["ventilationLevel"] = 0.3
+    fan._handle_coordinator_update()
+    assert fan.extra_restore_state_data == HcuFanStoredData(30)
+
+    # First completes, then second starts and finishes -> remembered speed becomes 80%.
     release_first.set()
     await first_task
+    await second_started.wait()
+    release_second.set()
+    await second_task
     assert fan.extra_restore_state_data == HcuFanStoredData(80)
+
+    # Fan turns off before an 80% update arrives; bare turn_on restores 80%.
+    fan._channel["ventilationState"] = VENTILATION_STATE_OFF
+    fan._channel["ventilationLevel"] = 0.0
+    fan._handle_coordinator_update()
 
     client.async_set_ventilation_level.side_effect = None
     client.async_set_ventilation_level.reset_mock()
@@ -465,10 +483,39 @@ async def test_fan_ignores_stale_speed_completion_when_overlapping(
     client.async_set_ventilation_level.assert_awaited_once_with("fan-dev-1", 1, 0.8)
 
 
-async def test_fan_records_earlier_speed_if_newer_overlapping_command_fails(
+async def test_fan_delayed_echo_of_prior_command_does_not_block_next_speed(
     hass: HomeAssistant,
 ) -> None:
-    """If a newer overlapping speed command fails, an older accepted command still records."""
+    """A delayed 30% echo arriving while 80% is in flight does not block 80%."""
+    fan, _, client = _create_fan(hass)
+    await fan.async_set_percentage(30)
+    assert fan.extra_restore_state_data == HcuFanStoredData(30)
+
+    second_started = asyncio.Event()
+    release_second = asyncio.Event()
+
+    async def wait_second(_device_id: str, _channel_index: int, _level: float) -> None:
+        second_started.set()
+        await release_second.wait()
+
+    client.async_set_ventilation_level.side_effect = wait_second
+    second_task = asyncio.create_task(fan.async_set_percentage(80))
+    await second_started.wait()
+
+    # Echo of the completed 30% command arrives while 80% is awaiting its reply.
+    fan._channel["ventilationState"] = VENTILATION_STATE_ON
+    fan._channel["ventilationLevel"] = 0.3
+    fan._handle_coordinator_update()
+
+    release_second.set()
+    await second_task
+    assert fan.extra_restore_state_data == HcuFanStoredData(80)
+
+
+async def test_fan_records_earlier_speed_if_newer_queued_command_fails(
+    hass: HomeAssistant,
+) -> None:
+    """If a newer queued speed command fails, the earlier accepted speed stays recorded."""
     fan, _, client = _create_fan(hass)
     release_first = asyncio.Event()
     first_started = asyncio.Event()
@@ -485,11 +532,13 @@ async def test_fan_records_earlier_speed_if_newer_overlapping_command_fails(
     first_task = asyncio.create_task(fan.async_set_percentage(30))
     await first_started.wait()
 
-    with pytest.raises(HomeAssistantError):
-        await fan.async_set_percentage(80)
+    second_task = asyncio.create_task(fan.async_set_percentage(80))
+    await asyncio.sleep(0)
 
     release_first.set()
     await first_task
+    with pytest.raises(HomeAssistantError):
+        await second_task
     assert fan.extra_restore_state_data == HcuFanStoredData(30)
 
 
