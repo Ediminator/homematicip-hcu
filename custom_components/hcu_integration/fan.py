@@ -79,16 +79,18 @@ class HcuFan(RestoreEntity, HcuBaseEntity, FanEntity):
             self._set_channel_index_name("hcu_fan", self._channel_index)
         self._attr_unique_id = f"{self._device_id}_{self._channel_index}_fan"
         self._last_percentage: int | None = None
+        self._last_observed_percentage: int | None = None
         self._speed_command_seq = 0
         self._applied_speed_seq = 0
         self._remember_current_percentage()
 
     def _remember_current_percentage(self) -> None:
-        """Record the current speed when the fan is running at a non-zero level."""
+        """Record a changed non-zero speed reported by the HCU."""
         pct = self.percentage
+        if pct == self._last_observed_percentage:
+            return
+        self._last_observed_percentage = pct
         if pct is not None and pct > 0:
-            self._speed_command_seq += 1
-            self._applied_speed_seq = self._speed_command_seq
             self._last_percentage = pct
 
     async def async_added_to_hass(self) -> None:

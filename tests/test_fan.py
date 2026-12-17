@@ -491,3 +491,52 @@ async def test_fan_records_earlier_speed_if_newer_overlapping_command_fails(
     release_first.set()
     await first_task
     assert fan.extra_restore_state_data == HcuFanStoredData(30)
+
+
+async def test_fan_unchanged_device_update_during_wait_does_not_block_new_speed(
+    hass: HomeAssistant,
+) -> None:
+    """An unchanged speed update arriving while set_percentage waits keeps the new speed."""
+    fan, _, client = _create_fan(
+        hass,
+        channel_data={
+            "ventilationState": VENTILATION_STATE_ON,
+            "ventilationLevel": 0.3,
+        },
+    )
+    release_cmd = asyncio.Event()
+    cmd_started = asyncio.Event()
+
+    async def wait_set_level(
+        _device_id: str, _channel_index: int, _level: float
+    ) -> None:
+        cmd_started.set()
+        await release_cmd.wait()
+
+    client.async_set_ventilation_level.side_effect = wait_set_level
+
+    task = asyncio.create_task(fan.async_set_percentage(80))
+    await cmd_started.wait()
+
+    # Unrelated device update still reporting 30% arrives while 80% is in flight.
+    fan._handle_coordinator_update()
+    assert fan.extra_restore_state_data == HcuFanStoredData(30)
+
+    # Command completes and records 80%.
+    release_cmd.set()
+    await task
+    assert fan.extra_restore_state_data == HcuFanStoredData(80)
+
+    # Another unchanged 30% update before HCU pushes 80% still does not revert 80%.
+    fan._handle_coordinator_update()
+    assert fan.extra_restore_state_data == HcuFanStoredData(80)
+
+    # Fan turns off before an on-state push reports 80%; bare turn_on resumes 80%.
+    fan._channel["ventilationState"] = VENTILATION_STATE_OFF
+    fan._channel["ventilationLevel"] = 0.0
+    fan._handle_coordinator_update()
+
+    client.async_set_ventilation_level.side_effect = None
+    client.async_set_ventilation_level.reset_mock()
+    await fan.async_turn_on()
+    client.async_set_ventilation_level.assert_awaited_once_with("fan-dev-1", 1, 0.8)
