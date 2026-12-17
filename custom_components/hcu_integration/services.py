@@ -20,7 +20,12 @@ from homeassistant.const import (
     Platform,
 )
 from homeassistant.core import HomeAssistant, ServiceCall, split_entity_id
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.exceptions import (
+    HomeAssistantError,
+    ServiceValidationError,
+    Unauthorized,
+    UnknownUser,
+)
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.service import async_extract_entity_ids
 from homeassistant.helpers.translation import async_get_translations
@@ -48,6 +53,7 @@ from .const import (
     ATTR_USER_MESSAGE_MESSAGE,
     ATTR_USER_MESSAGE_TITLE,
     ATTR_VOLUME,
+    CONF_ALARM_CODE_HASH,
     DEFAULT_SOUND_DURATION,
     DEFAULT_SOUND_VOLUME,
     DOMAIN,
@@ -712,8 +718,32 @@ async def async_handle_switch_on_with_time(
     await _raise_collected_errors(hass, SERVICE_SWITCH_ON_WITH_TIME, invalid, failed)
 
 
+async def _async_require_admin_if_alarm_code(
+    hass: HomeAssistant, call: ServiceCall
+) -> None:
+    """Allow raw HCU commands only to admins while an alarm code is set.
+
+    A raw command can switch the alarm zones directly, which would skip the
+    code check in the alarm panel. Calls without a user (automations, scripts
+    started by HA itself) are not affected, the same as HA's admin services.
+    """
+    if not call.context.user_id:
+        return
+    if not any(
+        entry.options.get(CONF_ALARM_CODE_HASH)
+        for entry in hass.config_entries.async_entries(DOMAIN)
+    ):
+        return
+    user = await hass.auth.async_get_user(call.context.user_id)
+    if user is None:
+        raise UnknownUser(context=call.context, user_id=call.context.user_id)
+    if not user.is_admin:
+        raise Unauthorized(context=call.context)
+
+
 async def async_handle_send_api_command(hass: HomeAssistant, call: ServiceCall) -> None:
     """Handle the send_api_command service call."""
+    await _async_require_admin_if_alarm_code(hass, call)
     body = call.data.get(ATTR_BODY)
     path = call.data.get(ATTR_PATH)
 

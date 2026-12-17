@@ -72,6 +72,7 @@ async def test_options_flow_init_menu_non_dev(hass: HomeAssistant) -> None:
         "connection_status",
         "global_settings",
         "vacation",
+        "alarm_code",
         "ha_devices",
     ]
 
@@ -94,6 +95,7 @@ async def test_options_flow_init_menu_dev_mode(hass: HomeAssistant) -> None:
         "global_settings",
         "developer_settings",
         "vacation",
+        "alarm_code",
         "ha_devices",
     ]
 

@@ -21,6 +21,8 @@ from .api import HcuApiClient
 from .const import (
     AUTH_TYPE_PLUGIN,
     CONF_ADVANCED_DEBUGGING,
+    CONF_ALARM_CODE_ARM_REQUIRED,
+    CONF_ALARM_CODE_HASH,
     CONF_APP_CLIENT_ID,
     CONF_APP_TOKEN,
     CONF_AUTH_PORT,
@@ -235,6 +237,12 @@ async def async_unload_entry(hass: HomeAssistant, entry: HcuConfigEntry) -> bool
 # Data keys that only describe how to find the HCU again; changing them needs
 # no reload (they are learned from zeroconf while the entry is running).
 _DATA_KEYS_WITHOUT_RELOAD = (CONF_ZEROCONF_NAME, CONF_ZEROCONF_TYPE)
+# Options read live by the entities: changing them needs no reload.
+_OPTION_KEYS_WITHOUT_RELOAD = (
+    CONF_DEVICE_PINS,
+    CONF_ALARM_CODE_HASH,
+    CONF_ALARM_CODE_ARM_REQUIRED,
+)
 
 
 async def async_reload_entry(hass: HomeAssistant, entry: HcuConfigEntry) -> None:
@@ -254,12 +262,17 @@ async def async_reload_entry(hass: HomeAssistant, entry: HcuConfigEntry) -> None
         prev_opts = {
             k: v
             for k, v in coordinator._previous_options.items()
-            if k != CONF_DEVICE_PINS
+            if k not in _OPTION_KEYS_WITHOUT_RELOAD
         }
-        curr_opts = {k: v for k, v in entry.options.items() if k != CONF_DEVICE_PINS}
-        pins_changed = coordinator._previous_options.get(
-            CONF_DEVICE_PINS
-        ) != entry.options.get(CONF_DEVICE_PINS)
+        curr_opts = {
+            k: v
+            for k, v in entry.options.items()
+            if k not in _OPTION_KEYS_WITHOUT_RELOAD
+        }
+        pins_changed = any(
+            coordinator._previous_options.get(k) != entry.options.get(k)
+            for k in _OPTION_KEYS_WITHOUT_RELOAD
+        )
         coordinator._previous_data = dict(entry.data)
         coordinator._previous_options = dict(entry.options)
         if (
@@ -268,8 +281,8 @@ async def async_reload_entry(hass: HomeAssistant, entry: HcuConfigEntry) -> None
             and (pins_changed or zeroconf_changed)
         ):
             _LOGGER.debug(
-                "Skipping integration reload for entry %s (only device PINs or "
-                "zeroconf details changed)",
+                "Skipping integration reload for entry %s (only device PINs, "
+                "the alarm code or zeroconf details changed)",
                 entry.entry_id,
             )
             return

@@ -1,19 +1,33 @@
 # custom_components/hcu_integration/alarm_control_panel.py
 """Alarm control panel platform for the Homematic IP HCU integration."""
 
+import asyncio
 import logging
-from typing import TYPE_CHECKING
+import time
+from typing import TYPE_CHECKING, Any
 
 from homeassistant.components.alarm_control_panel import (
     AlarmControlPanelEntity,
     AlarmControlPanelEntityFeature,
     AlarmControlPanelState,
+    CodeFormat,
 )
-from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.const import ATTR_ENTITY_ID, Platform
+from homeassistant.core import Context, HomeAssistant, callback
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
+from .alarm_code import verify_alarm_code
 from .api import HcuApiClient, HcuApiError
+from .const import (
+    ALARM_CODE_LOCKOUT_SECONDS,
+    ALARM_CODE_MAX_ATTEMPTS,
+    CONF_ALARM_CODE_ARM_REQUIRED,
+    CONF_ALARM_CODE_HASH,
+    DEFAULT_ALARM_CODE_ARM_REQUIRED,
+    DOMAIN,
+    EVENT_ALARM_CODE_INVALID,
+)
 from .entity import HcuHomeBaseEntity
 from .util import command_failed, get_security_home
 
@@ -58,7 +72,6 @@ class HcuAlarmControlPanel(HcuHomeBaseEntity, AlarmControlPanelEntity):
         AlarmControlPanelEntityFeature.ARM_HOME
         | AlarmControlPanelEntityFeature.ARM_AWAY
     )
-    _attr_code_arm_required = False
     _enable_turn_on_off_backwards_compatibility = False
     _attr_translation_key = "hcu_alarm"
 
@@ -66,6 +79,145 @@ class HcuAlarmControlPanel(HcuHomeBaseEntity, AlarmControlPanelEntity):
         super().__init__(coordinator, client)
         self._attr_unique_id = f"{self._hcu_device_id}_security"
         self._attr_alarm_state: AlarmControlPanelState | None = None
+        # Wrong-code counter and lockout end (monotonic seconds). Kept in
+        # memory: a restart or reload, which only an admin can do, resets it.
+        self._failed_code_attempts = 0
+        self._code_locked_until = 0.0
+        # One check at a time, so parallel calls cannot try many codes before
+        # the lockout counts them.
+        self._code_check_lock = asyncio.Lock()
+        # Hash the counters belong to: only a new code resets them, not other
+        # option writes (a door lock PIN text entity also writes the options).
+        self._counted_code_hash: str | None = None
+
+    async def async_added_to_hass(self) -> None:
+        """Refresh the code settings when the options change (no reload)."""
+        await super().async_added_to_hass()
+        self._counted_code_hash = self._code_hash
+        self.async_on_remove(
+            self.coordinator.config_entry.add_update_listener(
+                self._async_options_updated
+            )
+        )
+
+    async def _async_options_updated(self, hass: HomeAssistant, entry: Any) -> None:
+        code_hash = self._code_hash
+        if code_hash != self._counted_code_hash:
+            self._counted_code_hash = code_hash
+            self._failed_code_attempts = 0
+            self._code_locked_until = 0.0
+        self.async_write_ha_state()
+
+    @property
+    def _code_hash(self) -> str | None:
+        code_hash = self.coordinator.config_entry.options.get(CONF_ALARM_CODE_HASH)
+        return code_hash if isinstance(code_hash, str) and code_hash else None
+
+    @property
+    def code_format(self) -> CodeFormat | None:
+        """Ask for a numeric code once one is configured."""
+        return CodeFormat.NUMBER if self._code_hash else None
+
+    @property
+    def code_arm_required(self) -> bool:
+        """Return whether arming needs the code too (disarming always does)."""
+        if not self._code_hash:
+            return False
+        return bool(
+            self.coordinator.config_entry.options.get(
+                CONF_ALARM_CODE_ARM_REQUIRED, DEFAULT_ALARM_CODE_ARM_REQUIRED
+            )
+        )
+
+    async def _async_check_code(self, code: str | None, *, arming: bool) -> None:
+        """Raise unless ``code`` is right; nothing is sent to the HCU otherwise.
+
+        The check runs here on the server, so a direct service or API call
+        cannot skip it the way it could skip a code in a dashboard card.
+        """
+        # Taken now: a parallel call on this entity replaces ``_context``
+        # while this one waits for the lock.
+        context = self._context
+        if self._code_needed(arming=arming) is None:
+            return
+        async with self._code_check_lock:
+            # Read the settings inside the lock, so a call queued before a
+            # code change is checked against the new code.
+            code_hash = self._code_needed(arming=arming)
+            if code_hash is None:
+                return
+            await self._async_verify_code(
+                code, code_hash, arming=arming, context=context
+            )
+
+    def _code_needed(self, *, arming: bool) -> str | None:
+        """Return the hash to check against, or None if no code is needed."""
+        code_hash = self._code_hash
+        if code_hash is None or (arming and not self.code_arm_required):
+            return None
+        return code_hash
+
+    async def _async_verify_code(
+        self,
+        code: str | None,
+        code_hash: str,
+        *,
+        arming: bool,
+        context: Context | None,
+    ) -> None:
+        remaining = self._code_locked_until - time.monotonic()
+        if remaining > 0:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="alarm_code_locked",
+                translation_placeholders={
+                    "entity": str(self.entity_id),
+                    "minutes": str(max(1, round(remaining / 60))),
+                },
+            )
+
+        while True:
+            matches = await self.hass.async_add_executor_job(
+                verify_alarm_code, code, code_hash
+            )
+            current = self._code_needed(arming=arming)
+            if current is None:
+                # The code was removed while hashing: nothing to check anymore.
+                return
+            if current == code_hash:
+                break
+            # The code changed while hashing: check against the new one.
+            code_hash = current
+        if matches:
+            self._failed_code_attempts = 0
+            return
+
+        self._failed_code_attempts += 1
+        locked = self._failed_code_attempts >= ALARM_CODE_MAX_ATTEMPTS
+        if locked:
+            self._code_locked_until = time.monotonic() + ALARM_CODE_LOCKOUT_SECONDS
+            self._failed_code_attempts = 0
+        _LOGGER.warning(
+            "Wrong alarm code for %s (user %s)%s",
+            self.entity_id,
+            context.user_id if context else None,
+            f"; locked for {ALARM_CODE_LOCKOUT_SECONDS} s" if locked else "",
+        )
+        self.hass.bus.async_fire(
+            EVENT_ALARM_CODE_INVALID,
+            {
+                ATTR_ENTITY_ID: self.entity_id,
+                "user_id": context.user_id if context else None,
+                "action": "arm" if arming else "disarm",
+                "locked": locked,
+            },
+            context=context,
+        )
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="alarm_code_invalid",
+            translation_placeholders={"entity": str(self.entity_id)},
+        )
 
     @property
     def _security_home(self) -> dict:
@@ -196,6 +348,7 @@ class HcuAlarmControlPanel(HcuHomeBaseEntity, AlarmControlPanelEntity):
 
     async def async_alarm_disarm(self, code: str | None = None) -> None:
         """Send disarm command."""
+        await self._async_check_code(code, arming=False)
         zones = self._security_home.get("securityZones", {})
         payload = self._zones_activation_payload(
             zones, armed_home=False, armed_away=False
@@ -206,6 +359,7 @@ class HcuAlarmControlPanel(HcuHomeBaseEntity, AlarmControlPanelEntity):
 
     async def async_alarm_arm_home(self, code: str | None = None) -> None:
         """Send arm home command."""
+        await self._async_check_code(code, arming=True)
         zones = self._security_home.get("securityZones", {})
         payload = self._zones_activation_payload(
             zones, armed_home=True, armed_away=False
@@ -216,6 +370,7 @@ class HcuAlarmControlPanel(HcuHomeBaseEntity, AlarmControlPanelEntity):
 
     async def async_alarm_arm_away(self, code: str | None = None) -> None:
         """Send arm away command."""
+        await self._async_check_code(code, arming=True)
         zones = self._security_home.get("securityZones", {})
         payload = self._zones_activation_payload(
             zones, armed_home=False, armed_away=True

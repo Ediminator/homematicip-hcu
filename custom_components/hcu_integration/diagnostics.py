@@ -15,6 +15,7 @@ from homeassistant.util import dt as dt_util
 from .api import HcuApiClient
 from .const import (
     CONF_ACCESS_POINT_ID,
+    CONF_ALARM_CODE_HASH,
     CONF_APP_CLIENT_ID,
     CONF_APP_TOKEN,
     CONF_CLIENT_ID,
@@ -38,6 +39,7 @@ TO_REDACT_CONFIG = {
     CONF_APP_TOKEN,
     CONF_PIN,
     CONF_DEVICE_PINS,
+    CONF_ALARM_CODE_HASH,
     CONF_HCU_SGTIN,
     CONF_ZEROCONF_NAME,
     CONF_ACCESS_POINT_ID,

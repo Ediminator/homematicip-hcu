@@ -75,6 +75,18 @@ HCU_APP_WS_PORT: Final = 8888  # App User WebSocket (Events)
 # --- Configuration Constants ---
 CONF_PIN = "pin"
 CONF_DEVICE_PINS = "device_pins"
+# Alarm code: only a salted PBKDF2 hash is stored, never the code itself.
+CONF_ALARM_CODE = "alarm_code"
+CONF_ALARM_CODE_CONFIRM = "alarm_code_confirm"
+CONF_ALARM_CODE_REMOVE = "alarm_code_remove"
+CONF_ALARM_CODE_HASH = "alarm_code_hash"
+CONF_ALARM_CODE_ARM_REQUIRED = "alarm_code_arm_required"
+DEFAULT_ALARM_CODE_ARM_REQUIRED = False
+ALARM_CODE_MIN_LENGTH: Final = 4
+ALARM_CODE_MAX_LENGTH: Final = 12
+ALARM_CODE_MAX_ATTEMPTS: Final = 5
+ALARM_CODE_LOCKOUT_SECONDS: Final = 300
+EVENT_ALARM_CODE_INVALID: Final = "hcu_integration_alarm_code_invalid"
 CONF_AUTH_PORT = "auth_port"
 CONF_WEBSOCKET_PORT = "websocket_port"
 CONF_PLUGIN_TOKEN = "plugin_token"
