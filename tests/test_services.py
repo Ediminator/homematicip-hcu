@@ -321,6 +321,7 @@ async def test_multi_entity_services_process_all_entities_before_raising(
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("hass")
 async def test_switch_on_with_time_reports_hcu_rejection_from_real_entity() -> None:
     """A real HcuSwitch whose client rejects the call must make the action fail.
 
@@ -549,6 +550,7 @@ async def test_multi_entity_mixed_reasons_german_translation(
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("hass")
 async def test_activate_party_mode_without_end_time_or_duration_names_missing_fields() -> (
     None
 ):

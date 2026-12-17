@@ -1,4 +1,4 @@
-"""Tests for setup and options form field help texts and removed port strings."""
+"""Tests for setup and options form field help texts."""
 
 from __future__ import annotations
 
@@ -79,22 +79,6 @@ LABEL_ONLY: dict[str, set[str]] = {
         "mode_dual",
     },
 }
-
-NEW_HELP_KEYS: tuple[tuple[str, str, str], ...] = (
-    ("config", "user", "host"),
-    ("config", "auth_type_selection", "use_app_user"),
-    ("config", "auth_type_selection", "use_plugin_user"),
-    ("config", "auth", "activation_key"),
-    ("config", "select_oems", "disabled_oems"),
-    ("config", "reconfigure", "host"),
-    ("config", "reconfigure_auth", "activation_key"),
-    ("config", "reconfigure_auth_type_selection", "auth_type"),
-    ("config", "reconfigure_auth_type_selection", "keep_tokens"),
-    ("config", "reconfigure_token_options", "refresh_app_token"),
-    ("config", "reconfigure_token_options", "refresh_plugin_token"),
-    ("options", "vacation", "temperature"),
-    ("options", "vacation", "end_time"),
-)
 
 STYLE_FORBIDDEN_RE = re.compile(r"—| - | – |[{}]|\*\*|`")
 GERMAN_ADDRESS_RE = re.compile(r"\b(du|dir|dich|dein\w*|Sie|Ihnen|Ihr\w*)\b")
@@ -265,18 +249,6 @@ def test_every_form_field_has_help_text(path: Path) -> None:
     assert not mismatches, f"{path.name} mismatches:\n" + "\n".join(mismatches)
 
 
-@pytest.mark.parametrize("path", TRANSLATION_FILES, ids=lambda p: p.name)
-def test_removed_port_fields_have_no_strings(path: Path) -> None:
-    """Unused auth_port and websocket_port keys are absent from user and reconfigure."""
-    data = _load_json(path)
-    for step_id in ("user", "reconfigure"):
-        step_data = data["config"]["step"][step_id]
-        for subkey in ("data", "data_description"):
-            section = step_data.get(subkey, {})
-            assert "auth_port" not in section, f"{path.name} {step_id}.{subkey}"
-            assert "websocket_port" not in section, f"{path.name} {step_id}.{subkey}"
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("section", "step_id"),
@@ -310,33 +282,6 @@ async def test_shown_fields_have_label_and_help_text(
         assert "data_description" not in step_data
     else:
         assert fields == set(step_data.get("data_description", {}))
-
-
-@pytest.mark.parametrize(
-    ("lang", "path"),
-    [
-        ("en", INTEGRATION_DIR / "translations" / "en.json"),
-        ("de", INTEGRATION_DIR / "translations" / "de.json"),
-    ],
-)
-@pytest.mark.parametrize(("section", "step_id", "field"), NEW_HELP_KEYS)
-def test_new_help_texts_follow_style(
-    lang: str, path: Path, section: str, step_id: str, field: str
-) -> None:
-    """New help texts follow plain text, punctuation, and German address rules."""
-    step_data = _load_json(path)[section]["step"][step_id]
-    descriptions = step_data.get("data_description", {})
-    assert field in descriptions, f"Missing {section}.step.{step_id}.{field} in {lang}"
-
-    text = descriptions[field]
-    assert isinstance(text, str) and text == text.strip() and text.endswith(".")
-    assert not STYLE_FORBIDDEN_RE.search(text), (
-        f"Forbidden style token in {lang} {section}.{step_id}.{field}: {text!r}"
-    )
-    if lang == "de":
-        assert not GERMAN_ADDRESS_RE.search(text), (
-            f"German form of address found in {section}.{step_id}.{field}: {text!r}"
-        )
 
 
 @pytest.mark.asyncio

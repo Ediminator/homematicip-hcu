@@ -12,12 +12,10 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
 
       - uses: actions/setup-python@v7
         with:
-          python-version: "3.13"
+          python-version: "3.14"
 
       # Stats live on the separate "stats" branch so that main can require
       # pull requests (GITHUB_TOKEN cannot bypass branch rulesets).
@@ -32,7 +30,7 @@ jobs:
           # --exit-code returns 2 only when no matching branch exists.
           if [ "$status" -eq 0 ]; then
             echo "STATS_BRANCH_EXISTS=true" >> "$GITHUB_ENV"
-            git fetch origin stats
+            git fetch origin +refs/heads/stats:refs/remotes/origin/stats
             git checkout origin/stats -- .docs/downloads
           elif [ "$status" -eq 2 ]; then
             echo "STATS_BRANCH_EXISTS=false" >> "$GITHUB_ENV"
