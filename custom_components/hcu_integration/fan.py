@@ -91,6 +91,8 @@ class HcuFan(RestoreEntity, HcuBaseEntity, FanEntity):
             return
         self._last_observed_percentage = pct
         if pct is not None and pct > 0:
+            self._speed_command_seq += 1
+            self._applied_speed_seq = self._speed_command_seq
             self._last_percentage = pct
 
     async def async_added_to_hass(self) -> None:

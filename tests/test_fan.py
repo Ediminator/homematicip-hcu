@@ -540,3 +540,49 @@ async def test_fan_unchanged_device_update_during_wait_does_not_block_new_speed(
     client.async_set_ventilation_level.reset_mock()
     await fan.async_turn_on()
     client.async_set_ventilation_level.assert_awaited_once_with("fan-dev-1", 1, 0.8)
+
+
+async def test_fan_changed_app_speed_during_wait_wins_over_delayed_reply(
+    hass: HomeAssistant,
+) -> None:
+    """A changed live speed from the HCU supersedes a delayed set_percentage reply."""
+    fan, _, client = _create_fan(
+        hass,
+        channel_data={
+            "ventilationState": VENTILATION_STATE_ON,
+            "ventilationLevel": 0.3,
+        },
+    )
+    release_cmd = asyncio.Event()
+    cmd_started = asyncio.Event()
+
+    async def wait_set_level(
+        _device_id: str, _channel_index: int, _level: float
+    ) -> None:
+        cmd_started.set()
+        await release_cmd.wait()
+
+    client.async_set_ventilation_level.side_effect = wait_set_level
+
+    task = asyncio.create_task(fan.async_set_percentage(80))
+    await cmd_started.wait()
+
+    # The app changes speed to 40% and turns the fan off before the 80% reply arrives.
+    fan._channel["ventilationState"] = VENTILATION_STATE_ON
+    fan._channel["ventilationLevel"] = 0.4
+    fan._handle_coordinator_update()
+    assert fan.extra_restore_state_data == HcuFanStoredData(40)
+
+    fan._channel["ventilationState"] = VENTILATION_STATE_OFF
+    fan._channel["ventilationLevel"] = 0.0
+    fan._handle_coordinator_update()
+
+    # Delayed 80% reply must not overwrite the newer 40% observation.
+    release_cmd.set()
+    await task
+    assert fan.extra_restore_state_data == HcuFanStoredData(40)
+
+    client.async_set_ventilation_level.side_effect = None
+    client.async_set_ventilation_level.reset_mock()
+    await fan.async_turn_on()
+    client.async_set_ventilation_level.assert_awaited_once_with("fan-dev-1", 1, 0.4)
