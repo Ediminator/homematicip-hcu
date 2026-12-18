@@ -85,51 +85,7 @@ from custom_components.hcu_integration.const import (
             ),
             id="alarm_test_optical_unknown_signal",
         ),
-    ],
-)
-async def test_action_request_is_sent_once_after_timeout(
-    api_client: HcuApiClient,
-    expected_path: str,
-    invoke: Callable[[HcuApiClient], Awaitable[None]],
-) -> None:
-    """Action requests must be sent at most once when waiting for a reply times out."""
-    sent: list[dict[str, Any]] = []
-    timeout_err = TimeoutError()
-
-    async def record_send(msg: dict[str, Any], log_body: bool = True) -> None:
-        sent.append(msg)
-
-    with (
-        patch.object(api_client, "_send_message", side_effect=record_send),
-        patch(
-            "custom_components.hcu_integration.api.asyncio.wait_for",
-            side_effect=timeout_err,
-        ),
-        patch(
-            "custom_components.hcu_integration.api.asyncio.sleep",
-            new_callable=AsyncMock,
-        ) as mock_sleep,
-        pytest.raises(HcuApiError) as exc_info,
-    ):
-        await invoke(api_client)
-
-    assert len(sent) == 1
-    assert sent[0]["body"]["path"] == expected_path
-    mock_sleep.assert_not_awaited()
-    assert expected_path in str(exc_info.value)
-    assert "TimeoutError" in str(exc_info.value)
-    assert "not sent again" in str(exc_info.value)
-    assert "may or may not have been carried out" in str(exc_info.value)
-    assert "after 3 retries" not in str(exc_info.value)
-    assert exc_info.value.error_code is None
-    assert exc_info.value.__cause__ is timeout_err
-    assert api_client._pending_requests == {}
-    assert api_client._response_hooks == {}
-
-
-@pytest.mark.parametrize(
-    ("expected_path", "invoke"),
-    [
+        # Timed-on requests
         pytest.param(
             API_PATHS["SET_SWITCH_STATE_WITH_TIME"],
             lambda client: client.async_set_switch_state("dev-1", 1, True, on_time=0.5),
@@ -165,12 +121,12 @@ async def test_action_request_is_sent_once_after_timeout(
         ),
     ],
 )
-async def test_timed_on_request_is_sent_once_after_timeout(
+async def test_action_request_is_sent_once_after_timeout(
     api_client: HcuApiClient,
     expected_path: str,
     invoke: Callable[[HcuApiClient], Awaitable[None]],
 ) -> None:
-    """Timed-on requests must be sent at most once when waiting for a reply times out."""
+    """Action and timed-on requests must be sent at most once after a timeout."""
     sent: list[dict[str, Any]] = []
     timeout_err = TimeoutError()
 

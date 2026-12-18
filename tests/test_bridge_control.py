@@ -2003,13 +2003,15 @@ async def test_control_climate_operation_mode_invalid_values(
     [
         {"type": "climateOperationMode"},
         {"type": "climateOperationMode", "climateOperationMode": None},
+        {"type": "hotWaterBoost"},
+        {"type": "hotWaterBoost", "on": None},
     ],
 )
-async def test_control_climate_operation_mode_noop(
+async def test_control_heat_pump_missing_value_noop(
     hass: HomeAssistant,
     feature: dict[str, Any],
 ) -> None:
-    """Missing or None enum value field does nothing and returns None."""
+    """Missing or None heat-pump value field does nothing and returns None."""
     services = _register_control_mocks(hass)
     bridge = _make_bridge(hass, [_HP])
 
@@ -2145,27 +2147,6 @@ async def test_control_hot_water_boost_switch(
         services,
         [("switch", expected_service, {"entity_id": "switch.hp_boost"})],
     )
-
-
-@pytest.mark.parametrize(
-    "feature",
-    [{"type": "hotWaterBoost"}, {"type": "hotWaterBoost", "on": None}],
-)
-async def test_control_hot_water_boost_noop(
-    hass: HomeAssistant,
-    feature: dict[str, Any],
-) -> None:
-    """hotWaterBoost without on or with None does nothing and succeeds."""
-    services = _register_control_mocks(hass)
-    bridge = _make_bridge(hass, [_HP])
-
-    assert (
-        await bridge.handle_control_request(
-            {"deviceId": "ha.hp1", "features": [feature]}
-        )
-        is None
-    )
-    _assert_calls(services, [])
 
 
 @pytest.mark.parametrize(

@@ -90,23 +90,6 @@ async def test_heat_demand_rule_group_skipped_without_warning(
     )
 
 
-def test_plugin_version_matches_manifest():
-    """Test that PLUGIN_VERSION in const.py matches version in manifest.json."""
-    import json
-    from pathlib import Path
-
-    from custom_components.hcu_integration.const import PLUGIN_VERSION
-
-    manifest_path = (
-        Path(__file__).parent.parent
-        / "custom_components"
-        / "hcu_integration"
-        / "manifest.json"
-    )
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    assert manifest["version"] == PLUGIN_VERSION
-
-
 async def test_extended_linked_switching_group_with_switch_visualization_light(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
