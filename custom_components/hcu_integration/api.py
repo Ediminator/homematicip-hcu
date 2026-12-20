@@ -2708,10 +2708,8 @@ class HcuApiClient:
         self, device_id: str, channel_index: int, pin: str | None
     ) -> None:
         """Pull the door latch."""
-        body = {}
-        # Only include PIN in payload if provided
-        if pin:
-            body["authorizationPin"] = pin
+        # The Connect API expects authorizationPin as a string (empty when no PIN is configured).
+        body = {"authorizationPin": pin or ""}
 
         await self.async_device_control(
             API_PATHS["SEND_PULL_LATCH"], device_id, channel_index, body

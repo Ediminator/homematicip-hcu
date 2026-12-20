@@ -504,7 +504,7 @@
         "step": {
           "confirm": {
             "title": "Zugriffsberechtigung einrichten",
-            "description": "Die Integration ist nicht berechtigt, Gerät **{device_name}** Kanal **{channel_index}** zu steuern.\n\nSo behebst du das Problem:\n1. Öffne die **Homematic IP** App\n2. Gehe zu → **Mehr** → **Zugriffsberechtigungen**\n3. Füge den Benutzer **'Home Assistant Integration'** zum Berechtigungsprofil hinzu\n4. Stelle sicher, dass eine PIN hinterlegt ist\n5. Klicke unten auf **Bestätigen** und lade anschließend die Integration in Home Assistant neu."
+            "description": "Die Integration ist nicht berechtigt, Gerät **{device_name}** Kanal **{channel_index}** zu steuern.\n\nSo behebst du das Problem:\n1. Öffne die **Homematic IP** App\n2. Gehe zu → **Mehr** → **Zugriffsberechtigungen**\n3. Füge den Benutzer **'Home Assistant Integration'** einem aktiven Berechtigungsprofil hinzu\n4. Falls das Profil eine PIN verwendet, hinterlege sie beim Gerät unter **Zutrittsberechtigungs-PIN** in Home Assistant\n5. Klicke unten auf **Bestätigen** und lade anschließend die Integration in Home Assistant neu."
           }
         }
       }
@@ -1387,7 +1387,7 @@
       "message": "{entity} kann nicht betätigt werden, weil für diese HCU keine Client-ID gespeichert ist. Bitte die Integration neu konfigurieren und die Tokens erneuern."
     },
     "latch_not_authorized": {
-      "message": "Der Benutzer Home Assistant Integration ist nicht berechtigt, {entity} zu betätigen. Bitte ihn in der Homematic IP App einem Berechtigungsprofil mit PIN hinzufügen und danach die Integration neu laden."
+      "message": "Der Benutzer Home Assistant Integration ist nicht berechtigt, {entity} zu betätigen. Bitte ihn in der Homematic IP App einem aktiven Berechtigungsprofil hinzufügen und danach die Integration neu laden."
     },
     "invalid_sound_file": {
       "message": "Unbekannte Sounddatei {value}. Verwende INTERNAL_SOUNDFILE, RANDOM_SOUNDFILE oder SOUNDFILE_001 bis SOUNDFILE_252."

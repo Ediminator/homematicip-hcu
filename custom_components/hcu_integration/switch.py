@@ -63,7 +63,7 @@ class HcuSwitch(SwitchStateMixin, HcuBaseEntity, SwitchEntity):
         switch_visualization = self._channel.get("switchVisualization")
         if switch_visualization == "OUTLET":
             self._attr_device_class = SwitchDeviceClass.OUTLET
-        elif switch_visualization == "SWITCH":
+        elif switch_visualization in ("SWITCH", "DOOR_OPENER"):
             self._attr_device_class = SwitchDeviceClass.SWITCH
         else:
             device_class = HMIP_DEVICE_TYPE_TO_DEVICE_CLASS.get(device_type)

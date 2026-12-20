@@ -190,12 +190,18 @@ class HcuDoorPullLatchButton(HcuAccessMixin, HcuBaseEntity, ButtonEntity):
             )
 
         if self._authorization_channel_index is None:
+            result = self._find_authorization_channel()
+            if result is not None:
+                (
+                    self._authorization_channel_index,
+                    self._authorization_profile_label,
+                ) = result
+
+        if self._authorization_channel_index is None:
             _LOGGER.error(
                 "The Home Assistant Integration is not authorized to control device '%s' channel %s. "
-                "Either the integration is not added to an Access Authorization Profile, "
-                "or no PIN is stored in the profile. "
                 "Please open the Homematic IP app, go to → More → Access authorisations, "
-                "add the 'Home Assistant Integration' user to the authorisation profile and ensure a PIN is set, "
+                "add the 'Home Assistant Integration' user to an active authorisation profile for this device, "
                 "then reload the integration in Home Assistant.",
                 self._device_id,
                 self._channel_index,
@@ -405,12 +411,18 @@ class HcuDoorUnlatchButton(HcuAccessMixin, HcuBaseEntity, ButtonEntity):
             )
 
         if self._authorization_channel_index is None:
+            result = self._find_authorization_channel()
+            if result is not None:
+                (
+                    self._authorization_channel_index,
+                    self._authorization_profile_label,
+                ) = result
+
+        if self._authorization_channel_index is None:
             _LOGGER.error(
                 "The Home Assistant Integration is not authorized to control device '%s' channel %s. "
-                "Either the integration is not added to an Access Authorization Profile, "
-                "or no PIN is stored in the profile. "
                 "Please open the Homematic IP app, go to → More → Access authorisations, "
-                "add the 'Home Assistant Integration' user to the authorisation profile and ensure a PIN is set, "
+                "add the 'Home Assistant Integration' user to an active authorisation profile for this device, "
                 "then reload the integration in Home Assistant.",
                 self._device_id,
                 self._channel_index,

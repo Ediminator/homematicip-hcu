@@ -456,6 +456,7 @@ async def test_door_pull_latch_button(
         entry, data={CONF_AUTH_TYPE: AUTH_TYPE_APP, CONF_APP_CLIENT_ID: "client-ha-1"}
     )
     entity._authorization_channel_index = None
+    client.get_group_by_id.return_value = None
     with (
         caplog.at_level(logging.ERROR),
         pytest.raises(HomeAssistantError) as exc_info,
@@ -603,6 +604,7 @@ async def test_door_unlatch_button(
         entry, data={CONF_AUTH_TYPE: "plugin", CONF_PLUGIN_CLIENT_ID: "plugin-ha-1"}
     )
     entity._authorization_channel_index = None
+    client.get_group_by_id.return_value = None
     with (
         caplog.at_level(logging.ERROR),
         pytest.raises(HomeAssistantError) as exc_info,
@@ -614,4 +616,199 @@ async def test_door_unlatch_button(
     assert (
         issue_reg.async_get_issue(DOMAIN, "access_authorization_dev-dld-1_1")
         is not None
+    )
+
+
+@pytest.mark.asyncio
+async def test_door_pull_latch_button_direct_switch_channel_pin_and_pinless(
+    hass: HomeAssistant,
+) -> None:
+    """Test pull latch on direct SWITCH_CHANNEL door opener with and without PIN."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_AUTH_TYPE: AUTH_TYPE_APP, CONF_APP_CLIENT_ID: "client-ha-1"},
+        options={CONF_DEVICE_PINS: {"dev-pcbs-1": "1234"}},
+    )
+    entry.add_to_hass(hass)
+
+    device_data = {
+        "id": "dev-pcbs-1",
+        "label": "Server Room Opener",
+        "functionalChannels": {
+            "0": {"functionalChannelType": "DEVICE_BASE"},
+            "1": {
+                "functionalChannelType": "SWITCH_CHANNEL",
+                "channelRole": "DOOR_OPENER_ACTUATOR",
+                "switchVisualization": "DOOR_OPENER",
+                "supportedOptionalFeatures": {
+                    "IFeatureAccessAuthorizationActuatorChannel": True
+                },
+                "groups": ["group-auth-pin"],
+                "index": 1,
+            },
+        },
+    }
+    coordinator = MagicMock()
+    coordinator.config_entry = entry
+    coordinator.data = {"dev-pcbs-1": device_data}
+
+    client = MagicMock()
+    client.get_device_by_address = MagicMock(return_value=device_data)
+    client.get_group_by_id = MagicMock(
+        return_value={
+            "type": "ACCESS_AUTHORIZATION_PROFILE",
+            "authorizationPinAssigned": True,
+            "authorized": True,
+            "active": True,
+            "clientIds": ["client-ha-1"],
+            "label": "Homeassist",
+        }
+    )
+    client.async_pull_latch = AsyncMock()
+
+    entity = HcuDoorPullLatchButton(coordinator, client, device_data, "1")
+    entity.hass = hass
+    entity.platform_data = MagicMock(
+        platform_name="hcu_integration", domain="button", platform_translations={}
+    )
+    await entity.async_added_to_hass()
+    assert entity._authorization_channel_index == 1
+    assert entity._authorization_profile_label == "Homeassist"
+
+    # With stored PIN
+    await entity.async_press()
+    client.async_pull_latch.assert_awaited_once_with("dev-pcbs-1", 1, pin="1234")
+
+    # PIN-less profile without configured PIN sends pin=None
+    client.async_pull_latch.reset_mock()
+    hass.config_entries.async_update_entry(entry, options={})
+    client.get_group_by_id.return_value = {
+        "type": "ACCESS_AUTHORIZATION_PROFILE",
+        "authorizationPinAssigned": False,
+        "authorized": True,
+        "active": True,
+        "clientIds": ["client-ha-1"],
+        "label": "Serverraum",
+    }
+    await entity.async_added_to_hass()
+    assert entity._authorization_channel_index == 1
+    assert entity._authorization_profile_label == "Serverraum"
+    await entity.async_press()
+    client.async_pull_latch.assert_awaited_once_with("dev-pcbs-1", 1, pin=None)
+
+
+@pytest.mark.asyncio
+async def test_door_pull_latch_button_live_recheck_on_press(
+    hass: HomeAssistant,
+) -> None:
+    """Test async_press re-checks authorization when initially unauthorized."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_AUTH_TYPE: AUTH_TYPE_APP, CONF_APP_CLIENT_ID: "client-ha-1"},
+        options={},
+    )
+    entry.add_to_hass(hass)
+
+    device_data = {
+        "id": "dev-pcbs-bat-1",
+        "label": "Server Room Battery Opener",
+        "functionalChannels": {
+            "0": {"functionalChannelType": "DEVICE_BASE"},
+            "1": {
+                "functionalChannelType": "SWITCH_CHANNEL",
+                "channelRole": "DOOR_OPENER_ACTUATOR",
+                "switchVisualization": "DOOR_OPENER",
+                "supportedOptionalFeatures": {
+                    "IFeatureAccessAuthorizationActuatorChannel": True
+                },
+                "groups": ["group-auth-1"],
+                "index": 1,
+            },
+        },
+    }
+    coordinator = MagicMock()
+    coordinator.config_entry = entry
+    coordinator.data = {"dev-pcbs-bat-1": device_data}
+
+    client = MagicMock()
+    client.get_device_by_address = MagicMock(return_value=device_data)
+    client.get_group_by_id = MagicMock(return_value=None)
+    client.async_pull_latch = AsyncMock()
+
+    entity = HcuDoorPullLatchButton(coordinator, client, device_data, "1")
+    entity.hass = hass
+    entity.platform_data = MagicMock(
+        platform_name="hcu_integration", domain="button", platform_translations={}
+    )
+    await entity.async_added_to_hass()
+    assert entity._authorization_channel_index is None
+
+    # Profile becomes authorized in the HCU app before pressing
+    client.get_group_by_id.return_value = {
+        "type": "ACCESS_AUTHORIZATION_PROFILE",
+        "authorizationPinAssigned": False,
+        "authorized": True,
+        "active": True,
+        "clientIds": ["client-ha-1"],
+        "label": "Serverraum",
+    }
+    await entity.async_press()
+    assert entity._authorization_channel_index == 1
+    assert entity._authorization_profile_label == "Serverraum"
+    client.async_pull_latch.assert_awaited_once_with("dev-pcbs-bat-1", 1, pin=None)
+
+
+@pytest.mark.asyncio
+async def test_door_unlatch_button_live_recheck_on_press(
+    hass: HomeAssistant,
+) -> None:
+    """Test HcuDoorUnlatchButton re-checks authorization when initially unauthorized."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_AUTH_TYPE: "plugin", CONF_PLUGIN_CLIENT_ID: "plugin-ha-1"},
+        options={CONF_DEVICE_PINS: {"dev-dld-live": "4321"}},
+    )
+    entry.add_to_hass(hass)
+
+    device_data = {
+        "id": "dev-dld-live",
+        "label": "Front Door Lock",
+        "functionalChannels": {
+            "0": {"functionalChannelType": "DEVICE_BASE"},
+            "1": {"functionalChannelType": "DOOR_LOCK_CHANNEL", "groupIndex": 5},
+            "2": {
+                "functionalChannelType": "ACCESS_AUTHORIZATION_CHANNEL",
+                "groupIndex": 5,
+                "groups": ["group-auth-2"],
+            },
+        },
+    }
+    coordinator = MagicMock()
+    coordinator.config_entry = entry
+    coordinator.data = {"dev-dld-live": device_data}
+
+    client = MagicMock()
+    client.get_device_by_address = MagicMock(return_value=device_data)
+    client.get_group_by_id = MagicMock(return_value=None)
+    client.async_set_lock_state = AsyncMock()
+
+    entity = HcuDoorUnlatchButton(coordinator, client, device_data, "1")
+    entity.hass = hass
+    entity.platform_data = MagicMock(
+        platform_name="hcu_integration", domain="button", platform_translations={}
+    )
+    await entity.async_added_to_hass()
+    assert entity._authorization_channel_index is None
+
+    client.get_group_by_id.return_value = {
+        "type": "ACCESS_AUTHORIZATION_PROFILE",
+        "authorizationPinAssigned": True,
+        "clientIds": ["plugin-ha-1"],
+        "label": "Front Door Access",
+    }
+    await entity.async_press()
+    assert entity._authorization_channel_index == 2
+    assert entity._authorization_profile_label == "Front Door Access"
+    client.async_set_lock_state.assert_awaited_once_with(
+        "dev-dld-live", 1, state=LOCK_STATE_OPEN, pin="4321"
     )
