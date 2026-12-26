@@ -35,6 +35,16 @@ def hash_alarm_code(code: str) -> str:
     return f"{_ALGORITHM}${_ITERATIONS}${salt.hex()}${digest.hex()}"
 
 
+def lockout_store_key(entry_id: str) -> str:
+    """Return the storage key of the wrong-code counters of a config entry."""
+    return f"hcu_integration.alarm_code.{entry_id}"
+
+
+def code_fingerprint(stored: str) -> str:
+    """Return a short id of a stored hash, to tie saved counters to a code."""
+    return hashlib.sha256(stored.encode("utf-8")).hexdigest()[:16]
+
+
 def verify_alarm_code(code: str | None, stored: str) -> bool:
     """Return True if ``code`` matches the stored hash.
 

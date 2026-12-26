@@ -22,14 +22,22 @@ from homeassistant.setup import async_setup_component
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.hcu_integration import alarm_code, async_reload_entry
+from custom_components.hcu_integration import (
+    alarm_code,
+    async_reload_entry,
+    async_remove_entry,
+)
 from custom_components.hcu_integration.alarm_code import (
+    code_fingerprint,
     hash_alarm_code,
     is_valid_alarm_code,
     verify_alarm_code,
 )
 from custom_components.hcu_integration.const import (
+    ALARM_CODE_ATTEMPTS_RESET_SECONDS,
+    ALARM_CODE_LOCKOUT_RESET_SECONDS,
     ALARM_CODE_LOCKOUT_SECONDS,
+    ALARM_CODE_LOCKOUT_STEPS,
     ALARM_CODE_MAX_ATTEMPTS,
     ATTR_BODY,
     ATTR_PATH,
@@ -53,6 +61,7 @@ from .test_alarm_control_panel_coverage import _create_panel
 pytestmark = pytest.mark.usefixtures("mock_async_zeroconf")
 
 CODE = "4711"
+CLOCK = "custom_components.hcu_integration.alarm_control_panel.time.time"
 
 
 @pytest.fixture(autouse=True)
@@ -160,7 +169,7 @@ async def test_disarm_needs_the_right_code(hass: HomeAssistant, code_hash) -> No
     events: list[Event] = []
     hass.bus.async_listen(EVENT_ALARM_CODE_INVALID, events.append)
 
-    for wrong in (None, "0000"):
+    for wrong in ("0000", "1234"):
         with pytest.raises(ServiceValidationError) as err:
             await panel.async_alarm_disarm(wrong)
         assert err.value.translation_key == "alarm_code_invalid"
@@ -182,8 +191,10 @@ async def test_arming_needs_the_code_only_when_set(
     panel, client = _panel_with_code(hass, code_hash, arm_required=False)
     assert panel.code_arm_required is False
     await panel.async_alarm_arm_away()
+    client.async_set_zones_activation.assert_awaited_once()
+    panel, client = _panel_with_code(hass, code_hash, arm_required=False)
     await panel.async_alarm_arm_home()
-    assert client.async_set_zones_activation.await_count == 2
+    client.async_set_zones_activation.assert_awaited_once()
 
     panel, client = _panel_with_code(hass, code_hash, arm_required=True)
     assert panel.code_arm_required is True
@@ -203,7 +214,7 @@ async def test_lockout_after_too_many_wrong_codes(
     events: list[Event] = []
     hass.bus.async_listen(EVENT_ALARM_CODE_INVALID, events.append)
     now = 1_000.0
-    mono = "custom_components.hcu_integration.alarm_control_panel.time.monotonic"
+    mono = CLOCK
 
     with patch(mono, return_value=now):
         for _ in range(ALARM_CODE_MAX_ATTEMPTS):
@@ -601,3 +612,250 @@ async def test_code_change_needs_no_reload(hass: HomeAssistant, code_hash) -> No
     with patch.object(hass.config_entries, "async_reload", AsyncMock()) as reload:
         await async_reload_entry(hass, entry)
     reload.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# Lowering the protection, calls without a code, lockout steps and storage
+# ---------------------------------------------------------------------------
+
+
+def _set_reported_state(panel: Any, state: AlarmControlPanelState) -> None:
+    """Make the HCU data report ``state`` (PRESENCE/ABSENCE zone naming)."""
+    home = panel._client.state["home"]["functionalHomes"]["SECURITY_AND_ALARM"]
+    groups = panel._client.state["groups"]
+    home["intrusionAlarmActive"] = state is AlarmControlPanelState.TRIGGERED
+    home["activationInProgress"] = state is AlarmControlPanelState.ARMING
+    groups["grp-abs"]["active"] = state is AlarmControlPanelState.ARMED_AWAY
+    groups["grp-pres"]["active"] = state is AlarmControlPanelState.ARMED_HOME
+    assert panel.alarm_state is state
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        AlarmControlPanelState.ARMED_AWAY,
+        AlarmControlPanelState.ARMING,
+        AlarmControlPanelState.TRIGGERED,
+    ],
+)
+async def test_arm_home_needs_the_code_when_it_lowers_the_protection(
+    hass: HomeAssistant, code_hash, state: AlarmControlPanelState
+) -> None:
+    """Armed away -> armed home turns the interior zone off: like a disarm."""
+    panel, client = _panel_with_code(hass, code_hash, arm_required=False)
+    _set_reported_state(panel, state)
+    events: list[Event] = []
+    hass.bus.async_listen(EVENT_ALARM_CODE_INVALID, events.append)
+
+    with pytest.raises(ServiceValidationError) as err:
+        await panel.async_alarm_arm_home()
+    assert err.value.translation_key == "alarm_code_missing"
+    with pytest.raises(ServiceValidationError) as err:
+        await panel.async_alarm_arm_home("0000")
+    assert err.value.translation_key == "alarm_code_invalid"
+    client.async_set_zones_activation.assert_not_awaited()
+    await hass.async_block_till_done()
+    assert [event.data["action"] for event in events] == ["arm"]
+
+    await panel.async_alarm_arm_home(CODE)
+    client.async_set_zones_activation.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    "state",
+    [AlarmControlPanelState.DISARMED, AlarmControlPanelState.ARMED_HOME],
+)
+async def test_arm_home_stays_free_when_nothing_is_lowered(
+    hass: HomeAssistant, code_hash, state: AlarmControlPanelState
+) -> None:
+    panel, client = _panel_with_code(hass, code_hash, arm_required=False)
+    _set_reported_state(panel, state)
+    await panel.async_alarm_arm_home()
+    client.async_set_zones_activation.assert_awaited_once()
+
+
+async def test_arm_home_right_after_arm_away_needs_the_code(
+    hass: HomeAssistant, code_hash
+) -> None:
+    """The pending (optimistic) state counts before the HCU confirms it."""
+    panel, client = _panel_with_code(hass, code_hash, arm_required=False)
+    await panel.async_alarm_arm_away()
+    with pytest.raises(ServiceValidationError):
+        await panel.async_alarm_arm_home()
+    client.async_set_zones_activation.assert_awaited_once()
+
+
+async def test_arm_away_stays_free(hass: HomeAssistant, code_hash) -> None:
+    panel, client = _panel_with_code(hass, code_hash, arm_required=False)
+    _set_reported_state(panel, AlarmControlPanelState.ARMED_HOME)
+    await panel.async_alarm_arm_away()
+    client.async_set_zones_activation.assert_awaited_once()
+
+
+async def test_call_without_a_code_is_refused_but_not_counted(
+    hass: HomeAssistant, code_hash
+) -> None:
+    """A card or automation that sends no code cannot lock everybody out."""
+    panel, client = _panel_with_code(hass, code_hash)
+    events: list[Event] = []
+    hass.bus.async_listen(EVENT_ALARM_CODE_INVALID, events.append)
+
+    for missing in (None, "") * ALARM_CODE_MAX_ATTEMPTS:
+        with pytest.raises(ServiceValidationError) as err:
+            await panel.async_alarm_disarm(missing)
+        assert err.value.translation_key == "alarm_code_missing"
+    await hass.async_block_till_done()
+    assert events == []
+    client.async_set_zones_activation.assert_not_awaited()
+
+    await panel.async_alarm_disarm(CODE)
+    client.async_set_zones_activation.assert_awaited_once()
+
+
+async def _wrong_codes(panel: Any, count: int = ALARM_CODE_MAX_ATTEMPTS) -> None:
+    for _ in range(count):
+        with pytest.raises(ServiceValidationError) as err:
+            await panel.async_alarm_disarm("0000")
+        assert err.value.translation_key == "alarm_code_invalid"
+
+
+async def test_each_further_lockout_lasts_longer(
+    hass: HomeAssistant, code_hash
+) -> None:
+    panel, client = _panel_with_code(hass, code_hash)
+    now = 1_000_000.0
+    # One round more than there are steps: the last step repeats.
+    for seconds in (*ALARM_CODE_LOCKOUT_STEPS, ALARM_CODE_LOCKOUT_STEPS[-1]):
+        with patch(CLOCK, return_value=now):
+            await _wrong_codes(panel)
+        with (
+            patch(CLOCK, return_value=now + seconds - 1),
+            pytest.raises(ServiceValidationError) as err,
+        ):
+            await panel.async_alarm_disarm(CODE)
+        assert err.value.translation_key == "alarm_code_locked"
+        now += seconds + 1
+    client.async_set_zones_activation.assert_not_awaited()
+
+    # The right code ends the escalation: the next lockout is the first step.
+    with patch(CLOCK, return_value=now):
+        await panel.async_alarm_disarm(CODE)
+        await _wrong_codes(panel)
+    with patch(CLOCK, return_value=now + ALARM_CODE_LOCKOUT_STEPS[0] + 1):
+        await panel.async_alarm_disarm(CODE)
+    assert client.async_set_zones_activation.await_count == 2
+
+
+async def test_old_wrong_codes_are_forgotten(hass: HomeAssistant, code_hash) -> None:
+    panel, _ = _panel_with_code(hass, code_hash)
+    now = 1_000_000.0
+    with patch(CLOCK, return_value=now):
+        await _wrong_codes(panel, ALARM_CODE_MAX_ATTEMPTS - 1)
+    now += ALARM_CODE_ATTEMPTS_RESET_SECONDS + 1
+    with patch(CLOCK, return_value=now):
+        # Not the fifth wrong code in a row, so no lockout.
+        await _wrong_codes(panel, ALARM_CODE_MAX_ATTEMPTS - 1)
+        assert panel._lockout_remaining() == 0
+        await _wrong_codes(panel, 1)
+        assert panel._lockout_remaining() == ALARM_CODE_LOCKOUT_STEPS[0]
+
+    # A day without a wrong code: the lockout length starts over.
+    now += ALARM_CODE_LOCKOUT_RESET_SECONDS + 1
+    with patch(CLOCK, return_value=now):
+        await _wrong_codes(panel)
+        assert panel._lockout_remaining() == ALARM_CODE_LOCKOUT_STEPS[0]
+
+
+async def test_clock_set_back_cannot_stretch_a_lockout(
+    hass: HomeAssistant, code_hash
+) -> None:
+    panel, _ = _panel_with_code(hass, code_hash)
+    now = 1_000_000.0
+    with patch(CLOCK, return_value=now):
+        await _wrong_codes(panel)
+    with patch(CLOCK, return_value=now - 10 * ALARM_CODE_LOCKOUT_STEPS[-1]):
+        assert panel._lockout_remaining() == ALARM_CODE_LOCKOUT_STEPS[-1]
+
+
+async def _added_panel(hass: HomeAssistant, code_hash: str) -> tuple[Any, MagicMock]:
+    """A panel that went through async_added_to_hass, so it uses the store."""
+    panel, client = _panel_with_code(hass, code_hash)
+    entry = panel.coordinator.config_entry
+    entry.entry_id = "entry-1"
+    entry.add_update_listener = MagicMock(return_value=lambda: None)
+    await panel.async_added_to_hass()
+    return panel, client
+
+
+async def test_lockout_survives_a_reload(
+    hass: HomeAssistant, code_hash, hass_storage: dict[str, Any]
+) -> None:
+    """A new entity (reload or restart) continues with the stored counters."""
+    now = 1_000_000.0
+    panel, _ = await _added_panel(hass, code_hash)
+    with patch(CLOCK, return_value=now):
+        await _wrong_codes(panel)
+    stored = hass_storage["hcu_integration.alarm_code.entry-1"]["data"]
+    assert stored["code_id"] == code_fingerprint(code_hash)
+    assert code_hash not in str(stored)
+    assert CODE not in str({k: v for k, v in stored.items() if k != "code_id"})
+
+    panel, client = await _added_panel(hass, code_hash)
+    with (
+        patch(CLOCK, return_value=now + ALARM_CODE_LOCKOUT_STEPS[0] - 1),
+        pytest.raises(ServiceValidationError) as err,
+    ):
+        await panel.async_alarm_disarm(CODE)
+    assert err.value.translation_key == "alarm_code_locked"
+
+    # The second lockout after the reload is the second step.
+    now += ALARM_CODE_LOCKOUT_STEPS[0] + 1
+    with patch(CLOCK, return_value=now):
+        await _wrong_codes(panel)
+        assert panel._lockout_remaining() == ALARM_CODE_LOCKOUT_STEPS[1]
+    client.async_set_zones_activation.assert_not_awaited()
+
+
+async def test_stored_counters_of_another_code_are_ignored(
+    hass: HomeAssistant, code_hash, hass_storage: dict[str, Any]
+) -> None:
+    now = 1_000_000.0
+    panel, _ = await _added_panel(hass, code_hash)
+    with patch(CLOCK, return_value=now):
+        await _wrong_codes(panel)
+
+    new_code = "8642"
+    panel, client = await _added_panel(hass, hash_alarm_code(new_code))
+    with patch(CLOCK, return_value=now + 1):
+        await panel.async_alarm_disarm(new_code)
+    client.async_set_zones_activation.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    "data",
+    [None, [], {"code_id": "x"}, {"failed": "many", "level": 0}],
+)
+async def test_broken_stored_counters_are_ignored(
+    hass: HomeAssistant, code_hash, hass_storage: dict[str, Any], data: Any
+) -> None:
+    if isinstance(data, dict):
+        data = {"code_id": code_fingerprint(code_hash), **data}
+    hass_storage["hcu_integration.alarm_code.entry-1"] = {
+        "version": 1,
+        "minor_version": 1,
+        "key": "hcu_integration.alarm_code.entry-1",
+        "data": data,
+    }
+    panel, client = await _added_panel(hass, code_hash)
+    await panel.async_alarm_disarm(CODE)
+    client.async_set_zones_activation.assert_awaited_once()
+
+
+async def test_removing_the_entry_deletes_the_stored_counters(
+    hass: HomeAssistant, code_hash, hass_storage: dict[str, Any]
+) -> None:
+    panel, _ = await _added_panel(hass, code_hash)
+    await _wrong_codes(panel, 1)
+    assert "hcu_integration.alarm_code.entry-1" in hass_storage
+    await async_remove_entry(hass, panel.coordinator.config_entry)
+    assert "hcu_integration.alarm_code.entry-1" not in hass_storage

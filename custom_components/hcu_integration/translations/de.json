@@ -243,7 +243,7 @@
       },
       "alarm_code": {
         "title": "Alarmcode",
-        "description": "Code gesetzt: {code_status}\n\nIst ein Code gesetzt, fragt die Alarmzentrale danach, und Home Assistant prüft ihn, bevor etwas an die HCU geht. Auch ein direkter Aktions- oder API-Aufruf kommt an der Prüfung nicht vorbei. Nach 5 falschen Codes bleibt die Alarmzentrale 5 Minuten gesperrt, und jeder falsche Code löst das Ereignis hcu_integration_alarm_code_invalid aus. Gespeichert wird nur ein gesalzener Hash des Codes. Die Homematic IP App und HmIP-Tastaturen laufen nicht über Home Assistant, für sie gilt der Code daher nicht.",
+        "description": "Code gesetzt: {code_status}\n\nIst ein Code gesetzt, fragt die Alarmzentrale danach, und Home Assistant prüft ihn, bevor etwas an die HCU geht. Auch ein direkter Aktions- oder API-Aufruf kommt an der Prüfung nicht vorbei. Nach 5 falschen Codes bleibt die Alarmzentrale 5 Minuten gesperrt, nach weiteren Runden 15 und dann 60 Minuten, auch über einen Neustart hinweg. Jeder falsche Code löst das Ereignis hcu_integration_alarm_code_invalid aus; ein Aufruf ohne Code wird abgelehnt, aber nicht gezählt. Gespeichert wird nur ein gesalzener Hash des Codes. Die Homematic IP App und HmIP-Tastaturen laufen nicht über Home Assistant, für sie gilt der Code daher nicht.",
         "data": {
           "alarm_code": "Neuer Code",
           "alarm_code_confirm": "Neuen Code wiederholen",
@@ -253,7 +253,7 @@
         "data_description": {
           "alarm_code": "4 bis 12 Ziffern. Leer lassen, um den bisherigen Code zu behalten.",
           "alarm_code_confirm": "Den neuen Code noch einmal eingeben.",
-          "alarm_code_arm_required": "Ist das aus, wird der Code nur zum Unscharfschalten verlangt.",
+          "alarm_code_arm_required": "Ist das aus, wird der Code zum Unscharfschalten verlangt und zum Wechsel von „Abwesend“ (oder während des Scharfschaltens oder eines Alarms) auf „Zuhause“.",
           "alarm_code_remove": "Einschalten, um den Code zu entfernen. Die Alarmzentrale fragt dann nicht mehr danach."
         }
       },
@@ -1500,7 +1500,10 @@
       "message": "die HCU hat diese Anfrage für das Plugin nicht zugelassen (NOT_ALLOWED)"
     },
     "alarm_code_invalid": {
-      "message": "Falscher oder fehlender Alarmcode für {entity}."
+      "message": "Falscher Alarmcode für {entity}."
+    },
+    "alarm_code_missing": {
+      "message": "Dafür wird bei {entity} der Alarmcode benötigt."
     },
     "alarm_code_locked": {
       "message": "Zu viele falsche Codes für {entity}. In {minutes} Min. erneut versuchen."

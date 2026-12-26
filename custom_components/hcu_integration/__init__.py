@@ -15,8 +15,10 @@ from homeassistant.helpers import (
     issue_registry as ir,
 )
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.storage import Store
 
 from . import event
+from .alarm_code import lockout_store_key
 from .api import HcuApiClient
 from .const import (
     AUTH_TYPE_PLUGIN,
@@ -232,6 +234,12 @@ async def async_unload_entry(hass: HomeAssistant, entry: HcuConfigEntry) -> bool
         await coordinator.client.disconnect()
 
     return unload_ok
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: HcuConfigEntry) -> None:
+    """Delete the stored wrong-code counters of a removed config entry."""
+    store: Store[dict] = Store(hass, 1, lockout_store_key(entry.entry_id))
+    await store.async_remove()
 
 
 # Data keys that only describe how to find the HCU again; changing them needs

@@ -86,6 +86,14 @@ ALARM_CODE_MIN_LENGTH: Final = 4
 ALARM_CODE_MAX_LENGTH: Final = 12
 ALARM_CODE_MAX_ATTEMPTS: Final = 5
 ALARM_CODE_LOCKOUT_SECONDS: Final = 300
+# Each further lockout lasts longer; the last step repeats.
+ALARM_CODE_LOCKOUT_STEPS: Final = (ALARM_CODE_LOCKOUT_SECONDS, 900, 3600)
+# Wrong codes are forgotten after this long without another one, so a few
+# typos spread over weeks never add up to a lockout.
+ALARM_CODE_ATTEMPTS_RESET_SECONDS: Final = 3600
+# The lockout length goes back to the first step after this long without a
+# wrong code (or with the right one).
+ALARM_CODE_LOCKOUT_RESET_SECONDS: Final = 86400
 EVENT_ALARM_CODE_INVALID: Final = "hcu_integration_alarm_code_invalid"
 CONF_AUTH_PORT = "auth_port"
 CONF_WEBSOCKET_PORT = "websocket_port"

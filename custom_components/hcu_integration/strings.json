@@ -243,7 +243,7 @@
       },
       "alarm_code": {
         "title": "Alarm Code",
-        "description": "Code set: {code_status}\n\nWhen a code is set, the alarm panel asks for it and Home Assistant checks it before anything is sent to the HCU. A direct action call or API call cannot skip the check. After 5 wrong codes, the panel stays locked for 5 minutes and every wrong code fires the event hcu_integration_alarm_code_invalid. Only a salted hash of the code is stored. The Homematic IP app and HmIP keypads do not go through Home Assistant, so the code does not apply to them.",
+        "description": "Code set: {code_status}\n\nWhen a code is set, the alarm panel asks for it and Home Assistant checks it before anything is sent to the HCU. A direct action call or API call cannot skip the check. After 5 wrong codes, the panel stays locked for 5 minutes, after further rounds for 15 and then 60 minutes, also across a restart. Every wrong code fires the event hcu_integration_alarm_code_invalid; a call without a code is refused but not counted. Only a salted hash of the code is stored. The Homematic IP app and HmIP keypads do not go through Home Assistant, so the code does not apply to them.",
         "data": {
           "alarm_code": "New code",
           "alarm_code_confirm": "Repeat new code",
@@ -253,7 +253,7 @@
         "data_description": {
           "alarm_code": "4 to 12 digits. Leave empty to keep the current code.",
           "alarm_code_confirm": "Enter the new code again.",
-          "alarm_code_arm_required": "When off, the code is needed only to disarm.",
+          "alarm_code_arm_required": "When off, the code is needed to disarm and to switch from armed away (or while arming or triggered) to armed home.",
           "alarm_code_remove": "Turn on to remove the code, so the alarm panel no longer asks for one."
         }
       },
@@ -1500,7 +1500,10 @@
       "message": "the HCU did not allow this request for the plugin (NOT_ALLOWED)"
     },
     "alarm_code_invalid": {
-      "message": "Wrong or missing alarm code for {entity}."
+      "message": "Wrong alarm code for {entity}."
+    },
+    "alarm_code_missing": {
+      "message": "The alarm code is needed for this on {entity}."
     },
     "alarm_code_locked": {
       "message": "Too many wrong codes for {entity}. Try again in {minutes} min."
