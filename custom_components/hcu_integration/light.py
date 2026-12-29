@@ -251,22 +251,26 @@ class HcuLight(RestoreEntity, HcuBaseEntity, LightEntity):
         return (float(hue), float(saturation) * 100)
 
     def _update_last_known_state(self) -> None:
-        """Cache non-null live HCU values so later null reports keep them."""
+        """Cache live HCU values so later null or partial reports keep them."""
         live_is_on = self._live_is_on()
-        if live_is_on is None:
-            return
-        self._last_known_is_on = live_is_on
-        if live_is_on:
-            if (brightness := self._live_brightness()) is not None:
-                self._last_known_brightness = brightness
-            if (color_temp := self._live_color_temp_kelvin()) is not None:
-                self._last_known_color_temp_kelvin = color_temp
-            if (hs_color := self._live_hs_color()) is not None:
-                self._last_known_hs_color = hs_color
-        else:
+        if live_is_on is False:
+            self._last_known_is_on = False
             self._last_known_brightness = None
             self._last_known_color_temp_kelvin = None
             self._last_known_hs_color = None
+            return
+        if live_is_on is True:
+            self._last_known_is_on = True
+        if (brightness := self._live_brightness()) is not None:
+            # A full active dimLevel report is authoritative for brightness and color.
+            self._last_known_brightness = brightness
+            self._last_known_color_temp_kelvin = self._live_color_temp_kelvin()
+            self._last_known_hs_color = self._live_hs_color()
+            return
+        if (color_temp := self._live_color_temp_kelvin()) is not None:
+            self._last_known_color_temp_kelvin = color_temp
+        if (hs_color := self._live_hs_color()) is not None:
+            self._last_known_hs_color = hs_color
 
     def _record_command_state_if_null(
         self,
@@ -306,13 +310,19 @@ class HcuLight(RestoreEntity, HcuBaseEntity, LightEntity):
             return
         attrs = last_state.attributes
         supported_modes = self.supported_color_modes or set()
-        if ColorMode.ONOFF not in supported_modes:
+        if (
+            ColorMode.ONOFF not in supported_modes
+            and self._last_known_brightness is None
+        ):
             brightness = attrs.get(ATTR_BRIGHTNESS)
             if isinstance(brightness, (int, float)) and not isinstance(
                 brightness, bool
             ):
                 self._last_known_brightness = max(0, min(255, int(brightness)))
-        if ColorMode.COLOR_TEMP in supported_modes:
+        if (
+            ColorMode.COLOR_TEMP in supported_modes
+            and self._last_known_color_temp_kelvin is None
+        ):
             color_temp = attrs.get(ATTR_COLOR_TEMP_KELVIN)
             if (
                 isinstance(color_temp, (int, float))
@@ -320,7 +330,7 @@ class HcuLight(RestoreEntity, HcuBaseEntity, LightEntity):
                 and int(color_temp) > 0
             ):
                 self._last_known_color_temp_kelvin = int(color_temp)
-        if ColorMode.HS in supported_modes:
+        if ColorMode.HS in supported_modes and self._last_known_hs_color is None:
             hs_color = attrs.get(ATTR_HS_COLOR)
             if (
                 isinstance(hs_color, (list, tuple))
@@ -347,32 +357,34 @@ class HcuLight(RestoreEntity, HcuBaseEntity, LightEntity):
             return live_is_on
         return bool(self._last_known_is_on)
 
+    def _use_cached_attributes(self) -> bool:
+        """Return True when cached attributes should fill in missing HCU fields."""
+        return self._channel.get("dimLevel") is None and self.is_on
+
     @property
     def brightness(self) -> int | None:
         """Return the brightness (0-255)."""
         if (live_brightness := self._live_brightness()) is not None:
             return live_brightness
-        if self._live_is_on() is None and self._last_known_is_on:
-            return self._last_known_brightness
-        return None
+        return self._last_known_brightness if self._use_cached_attributes() else None
 
     @property
     def color_temp_kelvin(self) -> int | None:
         """Return the color temperature in Kelvin."""
         if (live_ct := self._live_color_temp_kelvin()) is not None:
             return live_ct
-        if self._live_is_on() is None and self._last_known_is_on:
-            return self._last_known_color_temp_kelvin
-        return None
+        return (
+            self._last_known_color_temp_kelvin
+            if self._use_cached_attributes()
+            else None
+        )
 
     @property
     def hs_color(self) -> tuple[float, float] | None:
         """Return the hue and saturation."""
         if (live_hs := self._live_hs_color()) is not None:
             return live_hs
-        if self._live_is_on() is None and self._last_known_is_on:
-            return self._last_known_hs_color
-        return None
+        return self._last_known_hs_color if self._use_cached_attributes() else None
 
     @property
     def effect(self) -> str | None:

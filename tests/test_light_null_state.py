@@ -134,6 +134,26 @@ async def test_hcu_light_restores_on_state_and_attributes_when_hcu_returns_null(
     assert entity.brightness == 204
     assert entity.color_temp_kelvin == 3250
 
+    # A partial update with colorTemperature while on/dimLevel are null updates the cached color temp.
+    device_data["functionalChannels"]["1"]["colorTemperature"] = 4000
+    entity._handle_coordinator_update()
+    device_data["functionalChannels"]["1"]["colorTemperature"] = None
+    entity._handle_coordinator_update()
+    assert entity.color_temp_kelvin == 4000
+
+    # A partial update with on=True while dimLevel/colorTemperature are null preserves cached attributes
+    # and keeps async_turn_on() from resetting brightness to 255.
+    mock_hcu_client.async_set_dim_level = AsyncMock()
+    device_data["functionalChannels"]["1"]["on"] = True
+    entity._handle_coordinator_update()
+    assert entity.is_on is True
+    assert entity.brightness == 204
+    assert entity.color_temp_kelvin == 4000
+    await entity.async_turn_on()
+    mock_hcu_client.async_set_dim_level.assert_awaited_once_with(
+        "dali-dev-1", 1, 204 / 255.0, None
+    )
+
     # Once a live non-null event arrives (e.g., light turned off), it overrides restored state.
     device_data["functionalChannels"]["1"]["on"] = False
     device_data["functionalChannels"]["1"]["dimLevel"] = 0.0
@@ -207,6 +227,29 @@ async def test_hcu_light_live_state_wins_over_restored_state_on_startup(
     get_last.assert_not_awaited()
     assert entity.is_on is False
 
+    # Live colorTemperature at startup is kept even when on/dimLevel are null and restored.
+    partial_device = _dali_device(on=None, dim_level=None, color_temp=3250)
+    mock_hcu_client.get_device_by_address = MagicMock(return_value=partial_device)
+    partial_entity = HcuLight(mock_coordinator, mock_hcu_client, partial_device, "1")
+    partial_entity.hass = hass
+    partial_entity.entity_id = "light.dali_partial"
+    with patch.object(
+        partial_entity,
+        "async_get_last_state",
+        AsyncMock(
+            return_value=State(
+                "light.dali_partial",
+                STATE_ON,
+                {ATTR_BRIGHTNESS: 190, ATTR_COLOR_TEMP_KELVIN: 2700},
+            )
+        ),
+    ):
+        await partial_entity.async_added_to_hass()
+    partial_device["functionalChannels"]["1"]["colorTemperature"] = None
+    assert partial_entity.is_on is True
+    assert partial_entity.brightness == 190
+    assert partial_entity.color_temp_kelvin == 3250
+
 
 async def test_hcu_light_preserves_live_state_across_reconnect_null_payload(
     hass: HomeAssistant, mock_coordinator, mock_hcu_client
@@ -273,6 +316,17 @@ async def test_hcu_light_restores_hs_color_and_ignores_invalid_restored_attrs(
     assert entity.is_on is True
     assert entity.brightness == 180
     assert entity.hs_color == (120.0, 80.0)
+
+    # A partial update with hue/saturation while on/dimLevel are null updates cached hs_color.
+    mock_coordinator.data = {"rgb-dev-1"}
+    entity.async_write_ha_state = MagicMock()
+    device_data["functionalChannels"]["1"]["hue"] = 200
+    device_data["functionalChannels"]["1"]["saturationLevel"] = 0.5
+    entity._handle_coordinator_update()
+    device_data["functionalChannels"]["1"]["hue"] = None
+    device_data["functionalChannels"]["1"]["saturationLevel"] = None
+    entity._handle_coordinator_update()
+    assert entity.hs_color == (200.0, 50.0)
 
     # Malformed hs_color attribute is ignored.
     bad_hs_entity = HcuLight(mock_coordinator, mock_hcu_client, device_data, "1")
