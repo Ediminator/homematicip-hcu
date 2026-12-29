@@ -7,7 +7,7 @@ import contextlib
 import logging
 from typing import TYPE_CHECKING, Any, cast
 
-from homeassistant.const import STATE_ON
+from homeassistant.const import STATE_OFF, STATE_ON
 from homeassistant.core import callback
 from homeassistant.helpers import (
     device_registry as dr,
@@ -15,6 +15,7 @@ from homeassistant.helpers import (
     issue_registry as ir,
 )
 from homeassistant.helpers.entity import DeviceInfo, Entity
+from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .api import HcuApiClient, HcuApiError
@@ -678,15 +679,28 @@ class SwitchingGroupMixin:
     _group_id: str
     _client: HcuApiClient
 
+    @staticmethod
+    def _extract_switching_group_state(group_data: dict[str, Any]) -> bool | None:
+        """Return the live on/off state from group data, or None if unreported."""
+        on_state = group_data.get("on")
+        if on_state is not None:
+            return bool(on_state)
+        dim_level = group_data.get("dimLevel")
+        if dim_level is not None:
+            return dim_level > 0.0
+        return None
+
     def _init_switching_group_state(self, group_data: dict[str, Any]) -> None:
         """Initialize switching group state from group data."""
-        self._attr_is_on = group_data.get("on")
+        self._attr_is_on = self._extract_switching_group_state(group_data)
 
     @callback
     def _sync_switching_group_state(self) -> None:
-        """Sync state from coordinator data."""
+        """Sync state from coordinator data, preserving last known state on null."""
         # Access _group through the group entity interface
-        self._attr_is_on = self._group.get("on")  # type: ignore[attr-defined]
+        live_state = self._extract_switching_group_state(self._group)  # type: ignore[attr-defined]
+        if live_state is not None:
+            self._attr_is_on = live_state
 
     async def _async_set_switching_group_state(self, turn_on: bool) -> None:
         """Set switching group state with optimistic update and error handling."""
@@ -709,7 +723,7 @@ class SwitchingGroupMixin:
             raise command_failed(self.entity_id, err) from err  # type: ignore[attr-defined]
 
 
-class HcuSwitchingGroupBase(SwitchingGroupMixin, HcuGroupBaseEntity):
+class HcuSwitchingGroupBase(RestoreEntity, SwitchingGroupMixin, HcuGroupBaseEntity):
     """Base class for switching group entities (switch and light groups).
 
     This class consolidates the shared implementation for both HcuSwitchGroup
@@ -726,6 +740,14 @@ class HcuSwitchingGroupBase(SwitchingGroupMixin, HcuGroupBaseEntity):
         """Initialize the switching group base."""
         super().__init__(coordinator, client, group_data)
         self._init_switching_group_state(group_data)
+
+    async def async_added_to_hass(self) -> None:
+        """Restore last known state when the HCU reports null on startup."""
+        await super().async_added_to_hass()
+        if self._attr_is_on is None:
+            last_state = await self.async_get_last_state()
+            if last_state is not None and last_state.state in (STATE_ON, STATE_OFF):
+                self._attr_is_on = last_state.state == STATE_ON
 
     @callback
     def _handle_coordinator_update(self) -> None:

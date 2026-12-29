@@ -211,6 +211,12 @@ def test_process_events_partial_channel_update_does_not_trigger_reload(
     result = api_client.process_events(events)
     assert "dev1" in result.updated
     assert "dev1" not in result.reload_required
+    assert (
+        api_client._state["devices"]["dev1"]["functionalChannels"]["1"][
+            "blindModeActive"
+        ]
+        is True
+    )
 
 
 def test_process_events_home_changed(api_client: HcuApiClient):
@@ -301,13 +307,20 @@ async def test_retry_logic_connection_error_then_success(api_client: HcuApiClien
     api_client._send_message = AsyncMock(side_effect=mock_send)
 
     # Second attempt succeeds
-    with patch.object(asyncio, "wait_for") as mock_wait:
+    with (
+        patch.object(asyncio, "wait_for") as mock_wait,
+        patch(
+            "custom_components.hcu_integration.api.asyncio.sleep",
+            new_callable=AsyncMock,
+        ) as mock_sleep,
+    ):
         mock_wait.return_value = {"result": "success"}
 
         result = await api_client._send_hmip_request("/test/path", timeout=1)
 
         assert result == {"result": "success"}
         assert call_count == 2  # Failed once, succeeded on retry
+        assert mock_sleep.await_count == 1
 
 
 async def test_retry_logic_timeout_then_success(api_client: HcuApiClient):
@@ -316,7 +329,13 @@ async def test_retry_logic_timeout_then_success(api_client: HcuApiClient):
     api_client._send_message = AsyncMock()
 
     # First attempt times out, second attempt succeeds
-    with patch.object(asyncio, "wait_for") as mock_wait:
+    with (
+        patch.object(asyncio, "wait_for") as mock_wait,
+        patch(
+            "custom_components.hcu_integration.api.asyncio.sleep",
+            new_callable=AsyncMock,
+        ) as mock_sleep,
+    ):
         mock_wait.side_effect = [
             TimeoutError(),
             {"result": "success"},
@@ -327,6 +346,7 @@ async def test_retry_logic_timeout_then_success(api_client: HcuApiClient):
         assert result == {"result": "success"}
         assert mock_wait.call_count == 2  # Failed once, succeeded on retry
         assert api_client._send_message.call_count == 2
+        assert mock_sleep.await_count == 1
 
 
 async def test_retry_logic_exhaustion_raises_error(api_client: HcuApiClient):
@@ -340,11 +360,18 @@ async def test_retry_logic_exhaustion_raises_error(api_client: HcuApiClient):
     api_client._send_message = AsyncMock(side_effect=mock_send)
 
     # Should raise HcuApiError after 3 failed attempts
-    with pytest.raises(HcuApiError) as exc_info:
+    with (
+        patch(
+            "custom_components.hcu_integration.api.asyncio.sleep",
+            new_callable=AsyncMock,
+        ) as mock_sleep,
+        pytest.raises(HcuApiError) as exc_info,
+    ):
         await api_client._send_hmip_request("/test/path", timeout=1)
 
     assert "Request failed after 3 retries" in str(exc_info.value)
     assert api_client._send_message.call_count == 3
+    assert mock_sleep.await_count == 2
 
 
 def _make_client(hass: HomeAssistant) -> HcuApiClient:

@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import ATTR_ENTITY_ID, ATTR_TEMPERATURE, Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -107,6 +107,7 @@ async def test_set_rule_state_success() -> None:
     )
 
 
+@pytest.mark.usefixtures("hass")
 async def test_activate_party_mode_entity_incompatible_or_value_error() -> None:
     """Test async_handle_activate_party_mode with entity missing method and ValueError."""
     hass, coordinator, _ = _make_hass_with_client()
@@ -278,7 +279,9 @@ async def test_send_api_command() -> None:
     with pytest.raises(ServiceValidationError) as exc:
         await async_handle_send_api_command(
             hass,
-            SimpleNamespace(data={ATTR_PATH: "/test", ATTR_BODY: None}),
+            SimpleNamespace(
+                context=Context(), data={ATTR_PATH: "/test", ATTR_BODY: None}
+            ),
         )
     assert exc.value.translation_domain == DOMAIN
     assert exc.value.translation_key == "attribute_invalid_dict"
@@ -287,7 +290,7 @@ async def test_send_api_command() -> None:
     with pytest.raises(ServiceValidationError) as exc:
         await async_handle_send_api_command(
             hass,
-            SimpleNamespace(data={ATTR_PATH: None, ATTR_BODY: {}}),
+            SimpleNamespace(context=Context(), data={ATTR_PATH: None, ATTR_BODY: {}}),
         )
     assert exc.value.translation_domain == DOMAIN
     assert exc.value.translation_key == "attribute_invalid_string"
@@ -295,7 +298,7 @@ async def test_send_api_command() -> None:
     with pytest.raises(ServiceValidationError) as exc:
         await async_handle_send_api_command(
             hass,
-            SimpleNamespace(data={ATTR_PATH: 123, ATTR_BODY: {}}),
+            SimpleNamespace(context=Context(), data={ATTR_PATH: 123, ATTR_BODY: {}}),
         )
     assert exc.value.translation_domain == DOMAIN
     assert exc.value.translation_key == "attribute_invalid_string"
@@ -303,7 +306,9 @@ async def test_send_api_command() -> None:
     # Success
     await async_handle_send_api_command(
         hass,
-        SimpleNamespace(data={ATTR_PATH: "/test/path", ATTR_BODY: {"foo": "bar"}}),
+        SimpleNamespace(
+            context=Context(), data={ATTR_PATH: "/test/path", ATTR_BODY: {"foo": "bar"}}
+        ),
     )
     client.async_send_api_command.assert_awaited_once_with(
         path="/test/path", body={"foo": "bar"}
@@ -314,7 +319,9 @@ async def test_send_api_command() -> None:
     with pytest.raises(HomeAssistantError) as exc:
         await async_handle_send_api_command(
             hass,
-            SimpleNamespace(data={ATTR_PATH: "/test/path", ATTR_BODY: {}}),
+            SimpleNamespace(
+                context=Context(), data={ATTR_PATH: "/test/path", ATTR_BODY: {}}
+            ),
         )
     assert exc.value.translation_domain == DOMAIN
     assert exc.value.translation_key == "send_api_command_failed"
@@ -329,7 +336,9 @@ async def test_send_api_command() -> None:
     with pytest.raises(ServiceValidationError) as exc:
         await async_handle_send_api_command(
             hass_no_client,
-            SimpleNamespace(data={ATTR_PATH: "/test/path", ATTR_BODY: {}}),
+            SimpleNamespace(
+                context=Context(), data={ATTR_PATH: "/test/path", ATTR_BODY: {}}
+            ),
         )
     assert exc.value.translation_domain == DOMAIN
     assert exc.value.translation_key == "no_hcu_available"

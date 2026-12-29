@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import ATTR_ENTITY_ID, ATTR_TEMPERATURE, Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.util import dt as dt_util
 import pytest
@@ -162,7 +162,10 @@ async def test_service_validation_errors_for_invalid_inputs() -> None:
 
     with pytest.raises(ServiceValidationError) as exc_info:
         await async_handle_send_api_command(
-            hass, SimpleNamespace(data={ATTR_PATH: "/hmip/test", ATTR_BODY: "invalid"})
+            hass,
+            SimpleNamespace(
+                context=Context(), data={ATTR_PATH: "/hmip/test", ATTR_BODY: "invalid"}
+            ),
         )
     assert exc_info.value.translation_domain == DOMAIN
     assert exc_info.value.translation_key == "attribute_invalid_dict"
@@ -321,6 +324,7 @@ async def test_multi_entity_services_process_all_entities_before_raising(
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("hass")
 async def test_switch_on_with_time_reports_hcu_rejection_from_real_entity() -> None:
     """A real HcuSwitch whose client rejects the call must make the action fail.
 
@@ -549,6 +553,7 @@ async def test_multi_entity_mixed_reasons_german_translation(
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("hass")
 async def test_activate_party_mode_without_end_time_or_duration_names_missing_fields() -> (
     None
 ):

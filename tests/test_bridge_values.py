@@ -872,14 +872,26 @@ _NUMERIC_AND_SHADING_KEYS = (
 )
 
 
-@pytest.mark.parametrize("feature_key", _NUMERIC_AND_SHADING_KEYS)
-@pytest.mark.parametrize(
-    "bad_state",
-    ["nan", "NaN", "inf", "-inf", "Infinity", "1e999", "abc", "", "True"],
+_REJECTED_NUMERIC_STATES = (
+    "nan",
+    "NaN",
+    "inf",
+    "-inf",
+    "Infinity",
+    "1e999",
+    "abc",
+    "",
+    "True",
 )
-def test_rejected_numeric_states_return_none(feature_key: str, bad_state: str) -> None:
+
+
+@pytest.mark.parametrize("feature_key", _NUMERIC_AND_SHADING_KEYS)
+def test_rejected_numeric_states_return_none(feature_key: str) -> None:
     """Non-finite, boolean-like, empty, or non-numeric states yield None."""
-    assert _feature_value(feature_key, _make_state(bad_state)) is None
+    for bad_state in _REJECTED_NUMERIC_STATES:
+        assert _feature_value(feature_key, _make_state(bad_state)) is None, (
+            f"{feature_key} accepted {bad_state!r}"
+        )
 
 
 def test_numeric_conversion_overflow_and_domain_errors_return_none() -> None:

@@ -13,7 +13,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: >-
+    ${{ github.workflow }}-${{ github.event_name == 'schedule' && 'schedule' || github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -36,16 +37,15 @@ jobs:
 
   ruff:
     name: "Ruff"
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           python-version: "3.14"
-          cache: pip
-          cache-dependency-path: requirements_test.txt
       - name: Install ruff
-        run: pip install "$(grep '^ruff==' requirements_test.txt)"
+        run: pip install --no-cache-dir "$(grep '^ruff==' requirements_test.txt)"
       - name: Lint
         run: ruff check --output-format=github .
       - name: Format
@@ -53,30 +53,50 @@ jobs:
 
   mypy:
     name: "Mypy"
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - id: setup-python
+        uses: actions/setup-python@v7
         with:
           python-version: "3.14"
-          cache: pip
-          cache-dependency-path: requirements_test.txt
+      - id: venv-cache
+        uses: actions/cache@v6
+        with:
+          path: .venv
+          key: ${{ runner.os }}-venv-${{ steps.setup-python.outputs.python-version }}-${{ hashFiles('requirements_test.txt') }}
       - name: Install dependencies
-        run: pip install -r requirements_test.txt
+        if: steps.venv-cache.outputs.cache-hit != 'true'
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install --no-cache-dir -r requirements_test.txt
+      - name: Add virtual environment to PATH
+        run: echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
       - name: Type check (fails only on errors not in mypy-baseline.txt)
         run: scripts/check_mypy.sh
 
   pytest:
     name: "Pytest"
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - id: setup-python
+        uses: actions/setup-python@v7
         with:
           python-version: "3.14"
-          cache: pip
-          cache-dependency-path: requirements_test.txt
+      - id: venv-cache
+        uses: actions/cache@v6
+        with:
+          path: .venv
+          key: ${{ runner.os }}-venv-${{ steps.setup-python.outputs.python-version }}-${{ hashFiles('requirements_test.txt') }}
       - name: Install dependencies
-        run: pip install -r requirements_test.txt
+        if: steps.venv-cache.outputs.cache-hit != 'true'
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install --no-cache-dir -r requirements_test.txt
+      - name: Add virtual environment to PATH
+        run: echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
       - name: Run tests
         run: pytest -q --cov=custom_components/hcu_integration

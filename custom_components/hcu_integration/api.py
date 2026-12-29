@@ -38,6 +38,7 @@ from .const import (
     PLUGIN_ID,
     PLUGIN_ISSUE_TRACKER_URL,
     PLUGIN_VERSION,
+    VENTILATION_STATE_OFF,
     WEBSOCKET_HEARTBEAT_INTERVAL,
     WEBSOCKET_RECEIVE_TIMEOUT,
 )
@@ -742,6 +743,21 @@ class HcuApiClient:
                     ("light_off", "dim_level", "light_color", "optical_signal"),
                 )
             return ("switch_state", ("light_off",))
+
+        if action == "setVentilationLevel":
+            level = body.get("ventilationLevel") if body else None
+            if (
+                isinstance(level, (int, float))
+                and not isinstance(level, bool)
+                and level == 0
+            ):
+                return ("ventilation_off", ("ventilation_level", "ventilation_state"))
+            return ("ventilation_level", ("ventilation_off", "ventilation_state"))
+
+        if action == "setVentilationState":
+            if body and body.get("ventilationState") == VENTILATION_STATE_OFF:
+                return ("ventilation_state", ("ventilation_off", "ventilation_level"))
+            return ("ventilation_state", ("ventilation_off",))
 
         if action == "stop":
             return ("shading_stop", ("shading_level", "shading_tilt"))
@@ -2212,14 +2228,14 @@ class HcuApiClient:
                             "label",
                             "blindModeActive",
                         }
-                        for field in _RELOAD_DEVICE_FIELDS:
-                            if field in data and data.get(field) != existing_entity.get(
-                                field
-                            ):
+                        for field_name in _RELOAD_DEVICE_FIELDS:
+                            if field_name in data and data.get(
+                                field_name
+                            ) != existing_entity.get(field_name):
                                 _LOGGER.debug(
                                     "Device %s field '%s' changed — marking for reload",
                                     data_id,
-                                    field,
+                                    field_name,
                                 )
                                 result.reload_required.add(data_id)
                         incoming_channels = data.get("functionalChannels", {})
@@ -2229,15 +2245,15 @@ class HcuApiClient:
                         for ch_idx, ch_data in incoming_channels.items():
                             existing_ch = existing_channels.get(ch_idx, {})
                             if data_id not in result.reload_required:
-                                for field in _RELOAD_CHANNEL_FIELDS:
-                                    if field in ch_data and ch_data.get(
-                                        field
-                                    ) != existing_ch.get(field):
+                                for field_name in _RELOAD_CHANNEL_FIELDS:
+                                    if field_name in ch_data and ch_data.get(
+                                        field_name
+                                    ) != existing_ch.get(field_name):
                                         _LOGGER.debug(
                                             "Device %s channel %s field '%s' changed — marking for reload",
                                             data_id,
                                             ch_idx,
-                                            field,
+                                            field_name,
                                         )
                                         result.reload_required.add(data_id)
                                         break
@@ -2252,12 +2268,12 @@ class HcuApiClient:
                         )
                     )
                     _RELOAD_GROUP_FIELDS = {"label", "channels"}
-                    for field in _RELOAD_GROUP_FIELDS:
-                        if field in data and data.get(field) != existing_entity.get(
-                            field
-                        ):
+                    for field_name in _RELOAD_GROUP_FIELDS:
+                        if field_name in data and data.get(
+                            field_name
+                        ) != existing_entity.get(field_name):
                             if (
-                                field == "channels"
+                                field_name == "channels"
                                 and group_channels_diff_is_bridge_only(
                                     existing_entity.get("channels"),
                                     data.get("channels"),
@@ -2270,7 +2286,7 @@ class HcuApiClient:
                                     data_id,
                                 )
                                 continue
-                            if field == "label" and was_bridge_only_group:
+                            if field_name == "label" and was_bridge_only_group:
                                 _LOGGER.debug(
                                     "Ignoring GROUP_CHANGED label update for HA Entity Bridge-only group %s",
                                     data_id,
@@ -2279,7 +2295,7 @@ class HcuApiClient:
                             _LOGGER.debug(
                                 "Group %s field '%s' changed — marking for reload",
                                 data_id,
-                                field,
+                                field_name,
                             )
                             result.reload_required.add(data_id)
 
@@ -2546,6 +2562,34 @@ class HcuApiClient:
             ramp_time if ramp_time is not None else on_time,
         )
         await self.async_device_control(api_path, device_id, channel_index, body)
+
+    async def async_set_ventilation_level(
+        self,
+        device_id: str,
+        channel_index: int,
+        ventilation_level: float,
+    ) -> None:
+        """Set the ventilation level (0.0-1.0) for a ventilation actuator channel."""
+        await self.async_device_control(
+            API_PATHS["SET_VENTILATION_LEVEL"],
+            device_id,
+            channel_index,
+            {"ventilationLevel": ventilation_level},
+        )
+
+    async def async_set_ventilation_state(
+        self,
+        device_id: str,
+        channel_index: int,
+        ventilation_state: str,
+    ) -> None:
+        """Set the ventilation state (VENTILATION or NO_VENTILATION) for a channel."""
+        await self.async_device_control(
+            API_PATHS["SET_VENTILATION_STATE"],
+            device_id,
+            channel_index,
+            {"ventilationState": ventilation_state},
+        )
 
     async def async_set_color_temperature(
         self,
