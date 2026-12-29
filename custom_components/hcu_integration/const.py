@@ -37,6 +37,7 @@ PLATFORMS: list[Platform] = [
     Platform.CLIMATE,
     Platform.COVER,
     Platform.EVENT,
+    Platform.FAN,
     Platform.LIGHT,
     Platform.LOCK,
     Platform.NUMBER,
@@ -572,6 +573,8 @@ API_PATHS = {
     "SET_SOUND_FILE": "/hmip/device/control/setSoundFileVolumeLevelWithTime",
     "SET_SWITCH_STATE": "/hmip/device/control/setSwitchState",
     "SET_TEMPERATURE_OFFSET": "/hmip/device/configuration/setTemperatureOffset",
+    "SET_VENTILATION_LEVEL": "/hmip/device/control/setVentilationLevel",
+    "SET_VENTILATION_STATE": "/hmip/device/control/setVentilationState",
     "SET_SWITCH_STATE_WITH_TIME": "/hmip/device/control/setSwitchStateWithTime",
     "SET_SWITCHING_GROUP_STATE": "/hmip/group/switching/setState",
     "SET_SWITCHING_GROUP_STATE_WITH_TIME": "/hmip/group/switching/setSwitchStateWithTime",
@@ -1703,6 +1706,15 @@ HMIP_CHANNEL_TYPE_TO_ENTITY: dict[str, dict[str, Any] | None] = {
         "class": "HcuLight",
         "extra_entities": ["HcuConfigRampTime"],
     },
+    "UNIVERSAL_ACTUATOR_CHANNEL": {
+        "class": "HcuLight",
+        "extra_entities": [
+            {
+                "class": "HcuConfigRampTime",
+                "only_channel_roles": ["DIMMING_ACTUATOR"],
+            }
+        ],
+    },
     "NOTIFICATION_LIGHT_CHANNEL": {
         "class": "HcuLight",
         "extra_entities": ["HcuConfigRampTime"],
@@ -1829,6 +1841,10 @@ LOCK_STATE_OPEN: Final = "OPEN"
 LOCK_STATE_LOCKED: Final = "LOCKED"
 LOCK_STATE_UNLOCKED: Final = "UNLOCKED"
 LOCK_STATE_JAMMED: Final = "JAMMED"
+
+# Ventilation States
+VENTILATION_STATE_ON: Final = "VENTILATION"
+VENTILATION_STATE_OFF: Final = "NO_VENTILATION"
 
 # Motor States
 MOTOR_STATE_LOCKING: Final = "CLOSING"

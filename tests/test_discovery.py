@@ -13,10 +13,19 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.hcu_integration.binary_sensor import HcuSecurityAlarmBinarySensor
 from custom_components.hcu_integration.button import HcuAcknowledgeSafetyAlarmButton
-from custom_components.hcu_integration.const import SYSTEM_RULE_GROUPS
-from custom_components.hcu_integration.discovery import async_discover_entities
+from custom_components.hcu_integration.const import (
+    AUTH_TYPE_DUAL,
+    SYSTEM_RULE_GROUPS,
+    VENTILATION_STATE_ON,
+)
+from custom_components.hcu_integration.discovery import (
+    _is_channel_light,
+    async_discover_entities,
+)
+from custom_components.hcu_integration.fan import HcuFan
 from custom_components.hcu_integration.light import HcuLight, HcuLightGroup
 from custom_components.hcu_integration.number import HcuConfigRampTime
+from custom_components.hcu_integration.select import HcuPowerUpSwitchState
 from custom_components.hcu_integration.sensor import HcuGroupOnTimeSensor
 from custom_components.hcu_integration.switch import (
     HcuConfigUseInternalOnTime,
@@ -949,3 +958,236 @@ async def test_group_with_null_label_does_not_break_discovery(
         e for e in entities[Platform.SWITCH] if isinstance(e, HcuSwitchGroup)
     ]
     assert [e._group_id for e in switch_groups] == ["garden-group"]
+
+
+async def test_universal_actuator_channel_dimming_role_discovers_light(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hcu_client: MagicMock,
+    mock_coordinator: MagicMock,
+):
+    """UNIVERSAL_ACTUATOR_CHANNEL with DIMMING_ACTUATOR discovers light, ramp time, and light group."""
+    channel_data = {
+        "functionalChannelType": "UNIVERSAL_ACTUATOR_CHANNEL",
+        "channelRole": "DIMMING_ACTUATOR",
+        "switchVisualization": "SWITCH",
+        "on": False,
+        "dimLevel": 0.0,
+        "ventilationState": "NO_VENTILATION",
+        "ventilationLevel": 0.0,
+        "powerUpSwitchState": "PERMANENT_OFF",
+        "groups": ["6ee85949-3e48-442b-a7b8-27704a9f7b9c"],
+    }
+    assert _is_channel_light(channel_data, 1) is True
+
+    mock_hcu_client.state = {
+        "devices": {
+            "device_001": {
+                "id": "device_001",
+                "label": "Fancontroller Droogkamer",
+                "modelType": "HmIP-WUA",
+                "modelId": 442,
+                "type": "WALL_MOUNTED_UNIVERSAL_ACTUATOR",
+                "functionalChannels": {
+                    "0": {"functionalChannelType": "DEVICE_BASE"},
+                    "1": channel_data,
+                },
+            }
+        },
+        "groups": {
+            "6ee85949-3e48-442b-a7b8-27704a9f7b9c": {
+                "id": "6ee85949-3e48-442b-a7b8-27704a9f7b9c",
+                "type": "SWITCHING",
+                "label": "Droogkamer",
+                "on": False,
+                "dimLevel": 0.0,
+                "channels": [
+                    {"deviceId": "device_001", "channelIndex": 1},
+                ],
+            }
+        },
+    }
+    mock_hcu_client.get_device_by_address.side_effect = lambda dev_id: (
+        mock_hcu_client.state["devices"].get(dev_id)
+    )
+    mock_hcu_client.get_group_by_id.side_effect = lambda gid: mock_hcu_client.state[
+        "groups"
+    ].get(gid)
+
+    entities = await async_discover_entities(
+        hass, mock_hcu_client, mock_config_entry, mock_coordinator
+    )
+
+    lights = [e for e in entities[Platform.LIGHT] if isinstance(e, HcuLight)]
+    assert len(lights) == 1
+    light = lights[0]
+    assert light.unique_id == "device_001_1_light"
+    assert light.color_mode == ColorMode.BRIGHTNESS
+    assert light.supported_color_modes == {ColorMode.BRIGHTNESS}
+    assert light.supported_features & LightEntityFeature.TRANSITION
+
+    ramp_times = [
+        e for e in entities[Platform.NUMBER] if isinstance(e, HcuConfigRampTime)
+    ]
+    assert len(ramp_times) == 1
+
+    fans = [e for e in entities[Platform.FAN] if isinstance(e, HcuFan)]
+    assert len(fans) == 0
+
+    light_groups = [e for e in entities[Platform.LIGHT] if isinstance(e, HcuLightGroup)]
+    assert len(light_groups) == 1
+    assert light_groups[0].unique_id == "6ee85949-3e48-442b-a7b8-27704a9f7b9c"
+
+    switch_groups = [
+        e for e in entities[Platform.SWITCH] if isinstance(e, HcuSwitchGroup)
+    ]
+    assert len(switch_groups) == 0
+
+    light.hass = hass
+    light.async_write_ha_state = MagicMock()
+    await light.async_turn_on(brightness=128)
+    mock_hcu_client.async_set_dim_level.assert_awaited_once_with(
+        "device_001", 1, pytest.approx(128 / 255.0), None
+    )
+
+
+async def test_universal_actuator_channel_ventilation_role_discovers_fan(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hcu_client: MagicMock,
+    mock_coordinator: MagicMock,
+):
+    """UNIVERSAL_ACTUATOR_CHANNEL with VENTILATION_ACTUATOR discovers HcuFan and keeps switching group."""
+    channel_data = {
+        "functionalChannelType": "UNIVERSAL_ACTUATOR_CHANNEL",
+        "channelRole": "VENTILATION_ACTUATOR",
+        "ventilationState": VENTILATION_STATE_ON,
+        "ventilationLevel": 0.6,
+        "powerUpSwitchState": "PERMANENT_OFF",
+        "groups": ["group-vent-1"],
+    }
+    assert _is_channel_light(channel_data, 1) is False
+
+    mock_hcu_client.state = {
+        "devices": {
+            "dev-wua-vent": {
+                "id": "dev-wua-vent",
+                "label": "Bathroom Fan",
+                "modelType": "HmIP-WUA",
+                "modelId": 442,
+                "type": "WALL_MOUNTED_UNIVERSAL_ACTUATOR",
+                "functionalChannels": {
+                    "0": {"functionalChannelType": "DEVICE_BASE"},
+                    "1": channel_data,
+                },
+            }
+        },
+        "groups": {
+            "group-vent-1": {
+                "id": "group-vent-1",
+                "type": "SWITCHING",
+                "label": "Bathroom Ventilation",
+                "on": False,
+                "channels": [
+                    {"deviceId": "dev-wua-vent", "channelIndex": 1},
+                ],
+            }
+        },
+    }
+    mock_hcu_client.get_device_by_address.side_effect = lambda dev_id: (
+        mock_hcu_client.state["devices"].get(dev_id)
+    )
+    mock_hcu_client.get_group_by_id.side_effect = lambda gid: mock_hcu_client.state[
+        "groups"
+    ].get(gid)
+
+    entities = await async_discover_entities(
+        hass, mock_hcu_client, mock_config_entry, mock_coordinator
+    )
+
+    fans = [e for e in entities[Platform.FAN] if isinstance(e, HcuFan)]
+    assert len(fans) == 1
+    assert fans[0].unique_id == "dev-wua-vent_1_fan"
+    assert fans[0].is_on is True
+    assert fans[0].percentage == 60
+
+    lights = [e for e in entities[Platform.LIGHT] if isinstance(e, HcuLight)]
+    assert len(lights) == 0
+
+    ramp_times = [
+        e for e in entities[Platform.NUMBER] if isinstance(e, HcuConfigRampTime)
+    ]
+    assert len(ramp_times) == 0
+
+    switch_groups = [
+        e for e in entities[Platform.SWITCH] if isinstance(e, HcuSwitchGroup)
+    ]
+    assert len(switch_groups) == 1
+    assert switch_groups[0].unique_id == "group-vent-1"
+
+    light_groups = [e for e in entities[Platform.LIGHT] if isinstance(e, HcuLightGroup)]
+    assert len(light_groups) == 0
+
+
+@pytest.mark.parametrize("channel_role", ["UNKNOWN_ROLE", None])
+async def test_universal_actuator_channel_unsupported_role_skips_control_entity(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hcu_client: MagicMock,
+    mock_coordinator: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+    channel_role: str | None,
+):
+    """Unsupported or missing channelRole skips primary entity but preserves generic features."""
+    channel_data = {
+        "functionalChannelType": "UNIVERSAL_ACTUATOR_CHANNEL",
+        "channelRole": channel_role,
+        "powerUpSwitchState": "PERMANENT_OFF",
+        "groups": ["group-wua-other"],
+    }
+    assert _is_channel_light(channel_data, 1) is False
+
+    mock_hcu_client._auth_type = AUTH_TYPE_DUAL
+    mock_hcu_client.state = {
+        "devices": {
+            "dev-wua-other": {
+                "id": "dev-wua-other",
+                "label": "WUA Other",
+                "modelType": "HmIP-WUA",
+                "modelId": 442,
+                "type": "WALL_MOUNTED_UNIVERSAL_ACTUATOR",
+                "functionalChannels": {
+                    "0": {"functionalChannelType": "DEVICE_BASE"},
+                    "1": channel_data,
+                },
+            }
+        },
+        "groups": {},
+    }
+    mock_hcu_client.get_device_by_address.side_effect = lambda dev_id: (
+        mock_hcu_client.state["devices"].get(dev_id)
+    )
+
+    with caplog.at_level(logging.DEBUG):
+        entities = await async_discover_entities(
+            hass, mock_hcu_client, mock_config_entry, mock_coordinator
+        )
+
+    assert len([e for e in entities[Platform.LIGHT] if isinstance(e, HcuLight)]) == 0
+    assert len([e for e in entities[Platform.FAN] if isinstance(e, HcuFan)]) == 0
+    assert (
+        len([e for e in entities[Platform.NUMBER] if isinstance(e, HcuConfigRampTime)])
+        == 0
+    )
+
+    power_up = [
+        e for e in entities[Platform.SELECT] if isinstance(e, HcuPowerUpSwitchState)
+    ]
+    assert len(power_up) == 1
+    assert power_up[0].unique_id == "dev-wua-other_1_powerUpSwitchState"
+
+    assert any(
+        f"Skipping UNIVERSAL_ACTUATOR_CHANNEL with unsupported channelRole={channel_role}"
+        in record.message
+        for record in caplog.records
+    )

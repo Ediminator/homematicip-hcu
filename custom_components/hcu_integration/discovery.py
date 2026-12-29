@@ -20,6 +20,7 @@ from . import (
     climate,
     cover,
     event,
+    fan,
     light,
     lock,
     number,
@@ -75,6 +76,7 @@ _CLASS_MODULE_MAP: dict[str, Any] = {
     "HcuNotificationLight": light,
     "HcuSwitch": switch,
     "HcuWateringSwitch": valve,
+    "HcuFan": fan,
     "HcuConfigUseInternalOnTime": switch,
     "HcuOperationLock": switch,
     "HcuConfigRampTime": number,
@@ -202,6 +204,18 @@ def _discover_entities_for_device(
                         base_channel_type = base_type
                         channel_mapping = HMIP_CHANNEL_TYPE_TO_ENTITY[base_type]
                         break
+
+        if channel_type == "UNIVERSAL_ACTUATOR_CHANNEL":
+            if channel_role == "VENTILATION_ACTUATOR":
+                channel_mapping = {"class": "HcuFan"}
+            elif channel_role != "DIMMING_ACTUATOR":
+                _LOGGER.debug(
+                    "Skipping UNIVERSAL_ACTUATOR_CHANNEL with unsupported channelRole=%s: device=%s, channel=%s",
+                    channel_role,
+                    device_data.get("id"),
+                    channel_index,
+                )
+                channel_mapping = None
 
         if channel_mapping:
             class_name = channel_mapping["class"]
@@ -628,6 +642,9 @@ def _is_channel_light(channel_data: dict[str, Any], channel_index: Any) -> bool 
         return None
 
     channel_type = channel_data.get("functionalChannelType") or ""
+
+    if channel_type == "UNIVERSAL_ACTUATOR_CHANNEL":
+        return channel_data.get("channelRole") == "DIMMING_ACTUATOR"
 
     # 1. Check if channel is an explicit light/dimmer actuator
     if channel_type in LIGHT_ACTUATOR_CHANNEL_TYPES:

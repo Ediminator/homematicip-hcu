@@ -1,6 +1,11 @@
 # Test and lint dependencies (Python 3.14+).
 # pytest-homeassistant-custom-component pins the matching homeassistant release.
 pytest-homeassistant-custom-component==0.13.375
+# pytest-homeassistant-custom-component==0.13.375 patches
+# habluetooth.util.recover_adapter, which was removed in habluetooth 10.0.0.
+# Remove this cap once a newer pytest-homeassistant-custom-component release
+# supports habluetooth>=10.
+habluetooth<10
 getmac>=0.9.6
 ruff==0.17.8
 mypy==2.5.0
