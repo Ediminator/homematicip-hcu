@@ -18,9 +18,10 @@ from homeassistant.components.light import (
     LightEntity,
     LightEntityFeature,
 )
-from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.const import STATE_OFF, STATE_ON, Platform
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.restore_state import RestoreEntity
 
 from .api import HcuApiClient, HcuApiError
 from .const import (
@@ -121,7 +122,7 @@ async def async_setup_entry(
         async_add_entities(entities)
 
 
-class HcuLight(HcuBaseEntity, LightEntity):
+class HcuLight(RestoreEntity, HcuBaseEntity, LightEntity):
     """Representation of a Homematic IP light."""
 
     PLATFORM = Platform.LIGHT
@@ -200,9 +201,16 @@ class HcuLight(HcuBaseEntity, LightEntity):
             self._attr_supported_features |= LightEntityFeature.EFFECT
             self._attr_effect_list = list(HMIP_OPTICAL_SIGNAL_BEHAVIOURS)
 
-    @property
-    def is_on(self) -> bool:
-        """Return True if the light is on."""
+        # Last known non-null state, preserved across null HCU reports (e.g.
+        # HmIP-DRG-DALI after restarts or reconnects) until a real value arrives.
+        self._last_known_is_on: bool | None = None
+        self._last_known_brightness: int | None = None
+        self._last_known_color_temp_kelvin: int | None = None
+        self._last_known_hs_color: tuple[float, float] | None = None
+        self._update_last_known_state()
+
+    def _live_is_on(self) -> bool | None:
+        """Return the live on/off state from the HCU channel, or None if unreported."""
         # For BSL-like devices, opticalSignalBehaviour being OFF means the light is off,
         # regardless of dimLevel.
         if self._supports_optical_signal:
@@ -212,22 +220,22 @@ class HcuLight(HcuBaseEntity, LightEntity):
         dim_level = self._channel.get("dimLevel")
         if dim_level is not None:
             return dim_level > 0.0
-        return bool(self._channel.get("on"))
+        on_state = self._channel.get("on")
+        if on_state is not None:
+            return bool(on_state)
+        return None
 
-    @property
-    def brightness(self) -> int | None:
-        """Return the brightness (0-255)."""
+    def _live_brightness(self) -> int | None:
+        """Return the live brightness (0-255) from the HCU channel."""
         dim_level = self._channel.get("dimLevel")
         return int(dim_level * 255) if dim_level is not None else None
 
-    @property
-    def color_temp_kelvin(self) -> int | None:
-        """Return the color temperature in Kelvin."""
+    def _live_color_temp_kelvin(self) -> int | None:
+        """Return the live color temperature in Kelvin from the HCU channel."""
         return self._channel.get("colorTemperature")
 
-    @property
-    def hs_color(self) -> tuple[float, float] | None:
-        """Return the hue and saturation."""
+    def _live_hs_color(self) -> tuple[float, float] | None:
+        """Return the live hue and saturation from the HCU channel."""
         # For devices with simpleRGBColorState (e.g., BSL backlight)
         if self._has_simple_rgb:
             rgb_state = self._channel.get("simpleRGBColorState")
@@ -241,6 +249,130 @@ class HcuLight(HcuBaseEntity, LightEntity):
         if hue is None or saturation is None:
             return None
         return (float(hue), float(saturation) * 100)
+
+    def _update_last_known_state(self) -> None:
+        """Cache non-null live HCU values so later null reports keep them."""
+        live_is_on = self._live_is_on()
+        if live_is_on is None:
+            return
+        self._last_known_is_on = live_is_on
+        if live_is_on:
+            if (brightness := self._live_brightness()) is not None:
+                self._last_known_brightness = brightness
+            if (color_temp := self._live_color_temp_kelvin()) is not None:
+                self._last_known_color_temp_kelvin = color_temp
+            if (hs_color := self._live_hs_color()) is not None:
+                self._last_known_hs_color = hs_color
+        else:
+            self._last_known_brightness = None
+            self._last_known_color_temp_kelvin = None
+            self._last_known_hs_color = None
+
+    def _record_command_state_if_null(
+        self,
+        *,
+        is_on: bool,
+        brightness: int | None = None,
+        color_temp_kelvin: int | None = None,
+        hs_color: tuple[float, float] | None = None,
+    ) -> None:
+        """Update cached state after a successful command when HCU reports null."""
+        if self._live_is_on() is not None:
+            return
+        self._last_known_is_on = is_on
+        if is_on:
+            if brightness is not None:
+                self._last_known_brightness = max(0, min(255, int(brightness)))
+            if color_temp_kelvin is not None:
+                self._last_known_color_temp_kelvin = int(color_temp_kelvin)
+            if hs_color is not None:
+                self._last_known_hs_color = hs_color
+        else:
+            self._last_known_brightness = None
+            self._last_known_color_temp_kelvin = None
+            self._last_known_hs_color = None
+        self.async_write_ha_state()
+
+    async def async_added_to_hass(self) -> None:
+        """Restore last known light state when the HCU reports null on startup."""
+        await super().async_added_to_hass()
+        if self._live_is_on() is not None:
+            return
+        last_state = await self.async_get_last_state()
+        if last_state is None or last_state.state not in (STATE_ON, STATE_OFF):
+            return
+        self._last_known_is_on = last_state.state == STATE_ON
+        if not self._last_known_is_on:
+            return
+        attrs = last_state.attributes
+        supported_modes = self.supported_color_modes or set()
+        if ColorMode.ONOFF not in supported_modes:
+            brightness = attrs.get(ATTR_BRIGHTNESS)
+            if isinstance(brightness, (int, float)) and not isinstance(
+                brightness, bool
+            ):
+                self._last_known_brightness = max(0, min(255, int(brightness)))
+        if ColorMode.COLOR_TEMP in supported_modes:
+            color_temp = attrs.get(ATTR_COLOR_TEMP_KELVIN)
+            if (
+                isinstance(color_temp, (int, float))
+                and not isinstance(color_temp, bool)
+                and int(color_temp) > 0
+            ):
+                self._last_known_color_temp_kelvin = int(color_temp)
+        if ColorMode.HS in supported_modes:
+            hs_color = attrs.get(ATTR_HS_COLOR)
+            if (
+                isinstance(hs_color, (list, tuple))
+                and len(hs_color) == 2
+                and all(
+                    isinstance(v, (int, float)) and not isinstance(v, bool)
+                    for v in hs_color
+                )
+            ):
+                self._last_known_hs_color = (float(hs_color[0]), float(hs_color[1]))
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        """Handle updated data from the coordinator."""
+        if self._device_id in self.coordinator.data:
+            self._update_last_known_state()
+        super()._handle_coordinator_update()
+
+    @property
+    def is_on(self) -> bool:
+        """Return True if the light is on."""
+        live_is_on = self._live_is_on()
+        if live_is_on is not None:
+            return live_is_on
+        return bool(self._last_known_is_on)
+
+    @property
+    def brightness(self) -> int | None:
+        """Return the brightness (0-255)."""
+        if (live_brightness := self._live_brightness()) is not None:
+            return live_brightness
+        if self._live_is_on() is None and self._last_known_is_on:
+            return self._last_known_brightness
+        return None
+
+    @property
+    def color_temp_kelvin(self) -> int | None:
+        """Return the color temperature in Kelvin."""
+        if (live_ct := self._live_color_temp_kelvin()) is not None:
+            return live_ct
+        if self._live_is_on() is None and self._last_known_is_on:
+            return self._last_known_color_temp_kelvin
+        return None
+
+    @property
+    def hs_color(self) -> tuple[float, float] | None:
+        """Return the hue and saturation."""
+        if (live_hs := self._live_hs_color()) is not None:
+            return live_hs
+        if self._live_is_on() is None and self._last_known_is_on:
+            return self._last_known_hs_color
+        return None
 
     @property
     def effect(self) -> str | None:
@@ -264,7 +396,8 @@ class HcuLight(HcuBaseEntity, LightEntity):
         self.async_write_ha_state()
         try:
             current_brightness = self.brightness if self.is_on else None
-            dim_level = (current_brightness or 255) / 255.0
+            target_brightness = current_brightness or 255
+            dim_level = target_brightness / 255.0
             await self._client.async_set_dim_level(
                 self._device_id, self._channel_index, dim_level, on_time=on_time
             )
@@ -273,6 +406,13 @@ class HcuLight(HcuBaseEntity, LightEntity):
             self._attr_assumed_state = False
             self.async_write_ha_state()
             raise command_failed(self.entity_id, err) from err
+        supported_modes = self.supported_color_modes or set()
+        self._record_command_state_if_null(
+            is_on=dim_level > 0.0,
+            brightness=(
+                target_brightness if ColorMode.ONOFF not in supported_modes else None
+            ),
+        )
 
     async def async_turn_on(self, **kwargs) -> None:
         """Turn the light on with optional color, temperature, brightness, or effect adjustments."""
@@ -342,10 +482,18 @@ class HcuLight(HcuBaseEntity, LightEntity):
                 ),
                 "turn on",
             )
+            self._record_command_state_if_null(
+                is_on=dim_level > 0.0 and optical_signal != "OFF",
+                brightness=target_brightness,
+                hs_color=HMIP_RGB_COLOR_MAP.get(rgb_color),
+            )
             return
 
         # Handle Standard RGB/Dimmer Devices
         supported_modes = self.supported_color_modes or set()
+        recorded_brightness = (
+            target_brightness if ColorMode.ONOFF not in supported_modes else None
+        )
         if ATTR_HS_COLOR in kwargs and ColorMode.HS in supported_modes:
             hue = int(kwargs[ATTR_HS_COLOR][0]) % 360
             saturation = kwargs[ATTR_HS_COLOR][1] / 100.0
@@ -360,6 +508,11 @@ class HcuLight(HcuBaseEntity, LightEntity):
                     ramp_time,
                 ),
                 "turn on",
+            )
+            self._record_command_state_if_null(
+                is_on=dim_level > 0.0,
+                brightness=recorded_brightness,
+                hs_color=(float(hue), float(kwargs[ATTR_HS_COLOR][1])),
             )
         elif (
             ATTR_COLOR_TEMP_KELVIN in kwargs and ColorMode.COLOR_TEMP in supported_modes
@@ -376,6 +529,11 @@ class HcuLight(HcuBaseEntity, LightEntity):
                 ),
                 "turn on",
             )
+            self._record_command_state_if_null(
+                is_on=dim_level > 0.0,
+                brightness=recorded_brightness,
+                color_temp_kelvin=color_temp,
+            )
         else:
             # Simple Dimmer or Switch
             await _async_light_command(
@@ -384,6 +542,10 @@ class HcuLight(HcuBaseEntity, LightEntity):
                     self._device_id, self._channel_index, dim_level, ramp_time
                 ),
                 "turn on",
+            )
+            self._record_command_state_if_null(
+                is_on=dim_level > 0.0,
+                brightness=recorded_brightness,
             )
 
     async def async_turn_off(self, **kwargs) -> None:
@@ -427,6 +589,7 @@ class HcuLight(HcuBaseEntity, LightEntity):
                 ),
                 "turn off",
             )
+        self._record_command_state_if_null(is_on=False)
 
 
 class HcuSwitchLight(HcuSwitch, LightEntity):
