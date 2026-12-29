@@ -2228,14 +2228,14 @@ class HcuApiClient:
                             "label",
                             "blindModeActive",
                         }
-                        for field in _RELOAD_DEVICE_FIELDS:
-                            if field in data and data.get(field) != existing_entity.get(
-                                field
-                            ):
+                        for field_name in _RELOAD_DEVICE_FIELDS:
+                            if field_name in data and data.get(
+                                field_name
+                            ) != existing_entity.get(field_name):
                                 _LOGGER.debug(
                                     "Device %s field '%s' changed — marking for reload",
                                     data_id,
-                                    field,
+                                    field_name,
                                 )
                                 result.reload_required.add(data_id)
                         incoming_channels = data.get("functionalChannels", {})
@@ -2245,15 +2245,15 @@ class HcuApiClient:
                         for ch_idx, ch_data in incoming_channels.items():
                             existing_ch = existing_channels.get(ch_idx, {})
                             if data_id not in result.reload_required:
-                                for field in _RELOAD_CHANNEL_FIELDS:
-                                    if field in ch_data and ch_data.get(
-                                        field
-                                    ) != existing_ch.get(field):
+                                for field_name in _RELOAD_CHANNEL_FIELDS:
+                                    if field_name in ch_data and ch_data.get(
+                                        field_name
+                                    ) != existing_ch.get(field_name):
                                         _LOGGER.debug(
                                             "Device %s channel %s field '%s' changed — marking for reload",
                                             data_id,
                                             ch_idx,
-                                            field,
+                                            field_name,
                                         )
                                         result.reload_required.add(data_id)
                                         break
@@ -2268,12 +2268,12 @@ class HcuApiClient:
                         )
                     )
                     _RELOAD_GROUP_FIELDS = {"label", "channels"}
-                    for field in _RELOAD_GROUP_FIELDS:
-                        if field in data and data.get(field) != existing_entity.get(
-                            field
-                        ):
+                    for field_name in _RELOAD_GROUP_FIELDS:
+                        if field_name in data and data.get(
+                            field_name
+                        ) != existing_entity.get(field_name):
                             if (
-                                field == "channels"
+                                field_name == "channels"
                                 and group_channels_diff_is_bridge_only(
                                     existing_entity.get("channels"),
                                     data.get("channels"),
@@ -2286,7 +2286,7 @@ class HcuApiClient:
                                     data_id,
                                 )
                                 continue
-                            if field == "label" and was_bridge_only_group:
+                            if field_name == "label" and was_bridge_only_group:
                                 _LOGGER.debug(
                                     "Ignoring GROUP_CHANGED label update for HA Entity Bridge-only group %s",
                                     data_id,
@@ -2295,7 +2295,7 @@ class HcuApiClient:
                             _LOGGER.debug(
                                 "Group %s field '%s' changed — marking for reload",
                                 data_id,
-                                field,
+                                field_name,
                             )
                             result.reload_required.add(data_id)
 
