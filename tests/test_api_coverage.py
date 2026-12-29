@@ -2010,7 +2010,23 @@ async def test_specific_device_control_methods(api_client: HcuApiClient):
             API_PATHS["SEND_PULL_LATCH"],
             "dev1",
             1,
-            {},
+            {"authorizationPin": ""},
+        )
+
+        await api_client.async_pull_latch("dev1", 1, pin="")
+        mock_ctrl.assert_called_with(
+            API_PATHS["SEND_PULL_LATCH"],
+            "dev1",
+            1,
+            {"authorizationPin": ""},
+        )
+
+        await api_client.async_pull_latch("dev1", 1, pin="1234")
+        mock_ctrl.assert_called_with(
+            API_PATHS["SEND_PULL_LATCH"],
+            "dev1",
+            1,
+            {"authorizationPin": "1234"},
         )
 
         # Sound file, resets, epaper

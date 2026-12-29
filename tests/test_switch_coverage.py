@@ -114,6 +114,22 @@ def test_hcu_switch_visualization_device_classes(mock_coordinator, mock_hcu_clie
     sw_switch = HcuSwitch(mock_coordinator, mock_hcu_client, dev_switch, "1")
     assert sw_switch.device_class == SwitchDeviceClass.SWITCH
 
+    # Plain switch with DOOR_OPENER visualization maps to SwitchDeviceClass.SWITCH
+    dev_door_vis = {
+        "id": "dev_door_vis",
+        "type": "OTHER_TYPE",
+        "functionalChannels": {
+            "1": {
+                "functionalChannelType": "SWITCH_CHANNEL",
+                "switchVisualization": "DOOR_OPENER",
+                "on": False,
+            }
+        },
+    }
+    mock_hcu_client.get_device_by_address.return_value = dev_door_vis
+    sw_door_vis = HcuSwitch(mock_coordinator, mock_hcu_client, dev_door_vis, "1")
+    assert sw_door_vis.device_class == SwitchDeviceClass.SWITCH
+
     # Multi-channel unlabeled switch sets translation key and channel index placeholder
     dev_multi = {
         "id": "dev_multi",

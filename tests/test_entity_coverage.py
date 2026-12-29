@@ -263,11 +263,6 @@ def test_hcu_access_mixin_find_authorization_channel_not_authorized(
         CONF_APP_CLIENT_ID: "app_user_1",
     }
     client = MagicMock()
-    client.get_group_by_id.return_value = {
-        "type": "ACCESS_AUTHORIZATION_PROFILE",
-        "authorizationPinAssigned": False,  # Missing PIN
-        "clientIds": ["app_user_1"],
-    }
     device = {
         "id": "dev_lock",
         "functionalChannels": {
@@ -283,14 +278,35 @@ def test_hcu_access_mixin_find_authorization_channel_not_authorized(
         coordinator, client, device, {"index": 1, "groupIndex": 10}, MagicMock()
     )
 
-    with caplog.at_level(logging.ERROR):
-        result = entity._find_authorization_channel()
+    for unauthorized_group in (
+        {
+            "type": "ACCESS_AUTHORIZATION_PROFILE",
+            "authorizationPinAssigned": True,
+            "clientIds": ["different_client"],
+        },
+        {
+            "type": "ACCESS_AUTHORIZATION_PROFILE",
+            "authorizationPinAssigned": True,
+            "authorized": False,
+            "clientIds": ["app_user_1"],
+        },
+        {
+            "type": "ACCESS_AUTHORIZATION_PROFILE",
+            "authorizationPinAssigned": False,
+            "active": False,
+            "clientIds": ["app_user_1"],
+        },
+    ):
+        caplog.clear()
+        client.get_group_by_id.return_value = unauthorized_group
+        with caplog.at_level(logging.ERROR):
+            result = entity._find_authorization_channel()
 
-    assert result is None
-    assert (
-        "The Home Assistant Integration is not authorized to control device 'dev_lock' channel 1"
-        in caplog.text
-    )
+        assert result is None
+        assert (
+            "The Home Assistant Integration is not authorized to control device 'dev_lock' channel 1"
+            in caplog.text
+        )
 
 
 def test_hcu_access_mixin_find_authorization_channel_success(
@@ -760,3 +776,161 @@ def test_hcu_base_entity_set_channel_index_name():
     entity2 = HcuBaseEntity(coordinator, client, device, "1")
     entity2._set_channel_index_name("hcu_switch", "3")
     assert entity2.translation_key == "hcu_switch"
+
+
+def test_hcu_access_mixin_direct_switch_channel_with_pin():
+    """Test direct SWITCH_CHANNEL authorization when a PIN is assigned."""
+    coordinator = MagicMock()
+    coordinator.config_entry.data = {
+        CONF_AUTH_TYPE: AUTH_TYPE_DUAL,
+        CONF_APP_CLIENT_ID: "app_user_1",
+    }
+    client = MagicMock()
+    client.get_group_by_id.return_value = {
+        "type": "ACCESS_AUTHORIZATION_PROFILE",
+        "authorizationPinAssigned": True,
+        "authorized": True,
+        "active": True,
+        "clientIds": ["app_user_1"],
+        "label": "Homeassist",
+    }
+    channel = {
+        "index": 1,
+        "functionalChannelType": "SWITCH_CHANNEL",
+        "channelRole": "DOOR_OPENER_ACTUATOR",
+        "supportedOptionalFeatures": {
+            "IFeatureAccessAuthorizationActuatorChannel": True
+        },
+        "groups": ["group_auth_pin"],
+    }
+    device = {
+        "id": "dev_pcbs",
+        "functionalChannels": {
+            "0": {"functionalChannelType": "DEVICE_BASE"},
+            "1": channel,
+        },
+    }
+    entity = DummyAccessEntity(coordinator, client, device, channel, MagicMock())
+
+    assert entity._find_authorization_channel() == (1, "Homeassist")
+
+
+def test_hcu_access_mixin_direct_switch_channel_without_pin():
+    """Test direct SWITCH_CHANNEL authorization succeeds without a PIN assigned."""
+    coordinator = MagicMock()
+    coordinator.config_entry.data = {
+        CONF_AUTH_TYPE: AUTH_TYPE_DUAL,
+        CONF_APP_CLIENT_ID: "app_user_1",
+    }
+    client = MagicMock()
+    client.get_group_by_id.return_value = {
+        "type": "ACCESS_AUTHORIZATION_PROFILE",
+        "authorizationPinAssigned": False,
+        "authorized": True,
+        "active": True,
+        "clientIds": ["app_user_1"],
+        "label": "Serverraum",
+    }
+    channel = {
+        "index": 1,
+        "functionalChannelType": "SWITCH_CHANNEL",
+        "groups": ["group_auth_nopin"],
+    }
+    device = {
+        "id": "dev_pcbs_bat",
+        "functionalChannels": {
+            "0": {"functionalChannelType": "DEVICE_BASE"},
+            "1": channel,
+        },
+    }
+    entity = DummyAccessEntity(coordinator, client, device, channel, MagicMock())
+
+    assert entity._find_authorization_channel() == (1, "Serverraum")
+
+
+def test_hcu_access_mixin_direct_switch_channel_unauthorized(
+    caplog: pytest.LogCaptureFixture,
+):
+    """Test direct SWITCH_CHANNEL with auth feature logs error when unauthorized."""
+    coordinator = MagicMock()
+    coordinator.config_entry.data = {
+        CONF_AUTH_TYPE: AUTH_TYPE_DUAL,
+        CONF_APP_CLIENT_ID: "app_user_1",
+    }
+    client = MagicMock()
+    client.get_group_by_id.return_value = {
+        "type": "ACCESS_AUTHORIZATION_PROFILE",
+        "authorizationPinAssigned": False,
+        "clientIds": ["other_client"],
+        "label": "Serverraum",
+    }
+    channel = {
+        "index": 1,
+        "functionalChannelType": "SWITCH_CHANNEL",
+        "supportedOptionalFeatures": {
+            "IFeatureAccessAuthorizationActuatorChannel": True
+        },
+        "groups": ["group_auth_other"],
+    }
+    device = {
+        "id": "dev_pcbs_unauth",
+        "functionalChannels": {"1": channel},
+    }
+    entity = DummyAccessEntity(coordinator, client, device, channel, MagicMock())
+
+    with caplog.at_level(logging.ERROR):
+        result = entity._find_authorization_channel()
+
+    assert result is None
+    assert (
+        "The Home Assistant Integration is not authorized to control device 'dev_pcbs_unauth' channel 1"
+        in caplog.text
+    )
+
+
+def test_hcu_access_mixin_separate_auth_channel_precedence():
+    """Separate ACCESS_AUTHORIZATION_CHANNEL takes precedence over direct channel groups."""
+    coordinator = MagicMock()
+    coordinator.config_entry.data = {
+        CONF_AUTH_TYPE: AUTH_TYPE_DUAL,
+        CONF_APP_CLIENT_ID: "app_user_1",
+    }
+    groups = {
+        "direct_auth": {
+            "type": "ACCESS_AUTHORIZATION_PROFILE",
+            "authorizationPinAssigned": False,
+            "clientIds": ["app_user_1"],
+            "label": "Direct Auth",
+        },
+        "sep_auth": {
+            "type": "ACCESS_AUTHORIZATION_PROFILE",
+            "authorizationPinAssigned": True,
+            "clientIds": ["app_user_1"],
+            "label": "Separate Auth",
+        },
+    }
+    client = MagicMock()
+    client.get_group_by_id.side_effect = groups.get
+    channel_1 = {
+        "index": 1,
+        "functionalChannelType": "DOOR_LOCK_CHANNEL",
+        "groupIndex": 10,
+        "supportedOptionalFeatures": {
+            "IFeatureAccessAuthorizationActuatorChannel": True
+        },
+        "groups": ["direct_auth"],
+    }
+    device = {
+        "id": "dev_dld",
+        "functionalChannels": {
+            "1": channel_1,
+            "2": {
+                "functionalChannelType": "ACCESS_AUTHORIZATION_CHANNEL",
+                "groupIndex": 10,
+                "groups": ["sep_auth"],
+            },
+        },
+    }
+    entity = DummyAccessEntity(coordinator, client, device, channel_1, MagicMock())
+
+    assert entity._find_authorization_channel() == (2, "Separate Auth")

@@ -68,8 +68,8 @@ The integration raises repair notices in Home Assistant under **Settings → Sys
 - **Resolution**:
   1. Open the **Homematic IP app** on your mobile phone.
   2. Navigate to **Settings → Access Control → Access Profiles** (or **More → Access authorisations**).
-  3. Add the user **"Home Assistant Integration"** to the authorization profile for this lock.
-  4. Verify that an authorization PIN is set.
+  3. Add the user **"Home Assistant Integration"** to an active authorization profile for this lock or door opener.
+  4. If the profile requires an authorization PIN, enter it in Home Assistant under the device's **Access Authorisation PIN** text entity.
   5. Click **Submit** in the Home Assistant repair dialog, then reload the integration.
 
 ### `HA Entity Bridge device no longer configured: <entity_id>` (`ha_entity_excluded`)
