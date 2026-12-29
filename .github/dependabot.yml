@@ -16,3 +16,9 @@ updates:
     groups:
       test-dependencies:
         patterns: ["*"]
+    ignore:
+      # Keep habluetooth capped below 10 until pytest-homeassistant-custom-component
+      # stops patching habluetooth.util.recover_adapter (removed in habluetooth 10.0.0).
+      - dependency-name: "habluetooth"
+        versions:
+          - ">=10.0.0"
