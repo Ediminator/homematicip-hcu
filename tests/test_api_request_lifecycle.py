@@ -11,9 +11,12 @@ import pytest
 
 from custom_components.hcu_integration.api import HcuApiClient, HcuApiError
 from custom_components.hcu_integration.const import (
+    API_PATHS,
     AUTH_TYPE_APP,
     AUTH_TYPE_DUAL,
     AUTH_TYPE_PLUGIN,
+    VENTILATION_STATE_OFF,
+    VENTILATION_STATE_ON,
 )
 
 DIM_PATH = "/hmip/device/control/setDimLevel"
@@ -450,3 +453,56 @@ async def test_listener_skips_frame_types_it_does_not_handle(
         assert await getattr(api_client, listener)() is None
 
     handle.assert_called_once_with(event)
+
+
+@pytest.mark.parametrize(
+    ("path_key", "values", "expected"),
+    [
+        (
+            "SET_VENTILATION_LEVEL",
+            {"ventilationLevel": 0.5},
+            ("ventilation_level", ("ventilation_off", "ventilation_state")),
+        ),
+        (
+            "SET_VENTILATION_LEVEL",
+            {"ventilationLevel": 0.0},
+            ("ventilation_off", ("ventilation_level", "ventilation_state")),
+        ),
+        (
+            "SET_VENTILATION_LEVEL",
+            {"ventilationLevel": 0},
+            ("ventilation_off", ("ventilation_level", "ventilation_state")),
+        ),
+        (
+            "SET_VENTILATION_LEVEL",
+            {"ventilationLevel": False},
+            ("ventilation_level", ("ventilation_off", "ventilation_state")),
+        ),
+        (
+            "SET_VENTILATION_LEVEL",
+            {"ventilationLevel": None},
+            ("ventilation_level", ("ventilation_off", "ventilation_state")),
+        ),
+        (
+            "SET_VENTILATION_STATE",
+            {"ventilationState": VENTILATION_STATE_ON},
+            ("ventilation_state", ("ventilation_off",)),
+        ),
+        (
+            "SET_VENTILATION_STATE",
+            {"ventilationState": VENTILATION_STATE_OFF},
+            ("ventilation_state", ("ventilation_off", "ventilation_level")),
+        ),
+    ],
+)
+def test_ventilation_command_aspect_spec_and_resend(
+    path_key: str,
+    values: dict[str, Any],
+    expected: tuple[str, tuple[str, ...]],
+) -> None:
+    """Ventilation commands pair state/level superseding and remain idempotent for resends."""
+    path = API_PATHS[path_key]
+    body = {"deviceId": "dev-1", "channelIndex": 1, **values}
+
+    assert HcuApiClient._command_aspect_spec(path, body) == expected
+    assert HcuApiClient._may_send_again(path, body) is True

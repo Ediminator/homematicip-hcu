@@ -881,6 +881,11 @@
         }
       }
     },
+    "fan": {
+      "hcu_fan": {
+        "name": "Lüftung{channel_index}"
+      }
+    },
     "light": {
       "hcu_light": {
         "name": "Licht{channel_index}",
