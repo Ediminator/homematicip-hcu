@@ -23,6 +23,7 @@ from custom_components.hcu_integration.const import (
     AUTH_TYPE_APP,
     AUTH_TYPE_DUAL,
     AUTH_TYPE_PLUGIN,
+    CONF_ALARM_CODE_HASH,
     CONF_APP_TOKEN,
     CONF_AUTH_TYPE,
     CONF_COMFORT_TEMPERATURE,
@@ -204,11 +205,15 @@ async def _reach_step(
             user_input={"auth_type": AUTH_TYPE_PLUGIN, "keep_tokens": False},
         )
 
-    if step_id in ("vacation", "connection_status"):
+    if step_id in ("vacation", "connection_status", "alarm_code"):
+        options: dict[str, Any] = {CONF_COMFORT_TEMPERATURE: 19.5}
+        if step_id == "alarm_code":
+            # With a code set the form shows every field, the remove switch too.
+            options[CONF_ALARM_CODE_HASH] = "pbkdf2_sha256$1$00$00"
         entry = MockConfigEntry(
             domain=DOMAIN,
             data={CONF_HOST: "192.0.2.10", CONF_AUTH_TYPE: AUTH_TYPE_PLUGIN},
-            options={CONF_COMFORT_TEMPERATURE: 19.5},
+            options=options,
             unique_id="hcu-1",
         )
         entry.add_to_hass(hass)
@@ -263,6 +268,7 @@ def test_every_form_field_has_help_text(path: Path) -> None:
         ("config", "reconfigure_auth"),
         ("options", "vacation"),
         ("options", "connection_status"),
+        ("options", "alarm_code"),
     ],
 )
 async def test_shown_fields_have_label_and_help_text(
