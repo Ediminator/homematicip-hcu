@@ -24,6 +24,7 @@ from homeassistant.const import (
     UnitOfTemperature,
     UnitOfTime,
     UnitOfVolume,
+    UnitOfVolumeFlowRate,
 )
 
 # Domain of the integration
@@ -773,6 +774,14 @@ UOM_UG_M3 = "µg/m³"
 UOM_1_CM3 = "1/cm³"
 UOM_UM = "µm"
 
+# Gas/water meter interfaces (HmIP-ESI, HmIP-ESI-IND). They report waterVolume and
+# waterFlow in m³ and m³/h, while WATERING_ACTUATOR_CHANNEL (HmIP-WSM) uses L and
+# L/min for the same fields (#404, #585).
+ENERGY_SENSORS_INTERFACE_CHANNEL_TYPES: Final = (
+    "ENERGY_SENSORS_INTERFACE_CHANNEL",
+    "ENERGY_SENSORS_INTERFACE_INDUCTIVE_CHANNEL",
+)
+
 HMIP_FEATURE_TO_ENTITY: dict[str, dict[str, Any]] = {
     # Sensor Features
     "actualTemperature": {
@@ -1064,6 +1073,15 @@ HMIP_FEATURE_TO_ENTITY: dict[str, dict[str, Any]] = {
         "unit": UnitOfVolume.LITERS,
         "device_class": SensorDeviceClass.WATER,
         "state_class": SensorStateClass.TOTAL_INCREASING,
+        "reset_button": True,
+        "channel_type_overrides": {
+            channel_type: {
+                "unit": UnitOfVolume.CUBIC_METERS,
+                "optional_flag": "IOptionalFeatureWaterVolume",
+                "reset_button": False,
+            }
+            for channel_type in ENERGY_SENSORS_INTERFACE_CHANNEL_TYPES
+        },
     },
     "waterVolumeSinceOpen": {
         "translation_key": "water_volume_since_open",
@@ -1077,8 +1095,16 @@ HMIP_FEATURE_TO_ENTITY: dict[str, dict[str, Any]] = {
         "translation_key": "water_flow",
         "class": "HcuGenericSensor",
         "name": "Water Flow",
-        "unit": "L/min",
+        "unit": UnitOfVolumeFlowRate.LITERS_PER_MINUTE,
+        "device_class": SensorDeviceClass.VOLUME_FLOW_RATE,
         "state_class": SensorStateClass.MEASUREMENT,
+        "channel_type_overrides": {
+            channel_type: {
+                "unit": UnitOfVolumeFlowRate.CUBIC_METERS_PER_HOUR,
+                "optional_flag": "IOptionalFeatureWaterFlow",
+            }
+            for channel_type in ENERGY_SENSORS_INTERFACE_CHANNEL_TYPES
+        },
     },
     "valvePosition": {
         "translation_key": "valve_position",

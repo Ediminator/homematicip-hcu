@@ -437,6 +437,9 @@ def _discover_entities_for_device(
             if feature in processed_features or feature not in channel_data:
                 continue
 
+            if override := mapping.get("channel_type_overrides", {}).get(channel_type):
+                mapping = {**mapping, **override}
+
             if mapping.get("requires_app_user") and client._auth_type not in (
                 AUTH_TYPE_APP,
                 AUTH_TYPE_DUAL,
@@ -497,7 +500,7 @@ def _discover_entities_for_device(
                         if uid:
                             valid_unique_ids.add(uid)
 
-                    if feature == "waterVolume":
+                    if feature == "waterVolume" and mapping.get("reset_button"):
                         entity = button.HcuResetWaterVolume(
                             coordinator, client, device_data, channel_index
                         )

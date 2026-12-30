@@ -2,6 +2,17 @@
 
 All notable changes to the Homematic IP Local (HCU) integration will be documented in this file.
 
+## Unreleased
+
+### 🐛 Fixes
+
+- **Correct water units for `HmIP-ESI-IND` and `HmIP-ESI` (#585):** `waterVolume` and `waterFlow` on `ENERGY_SENSORS_INTERFACE_INDUCTIVE_CHANNEL` and `ENERGY_SENSORS_INTERFACE_CHANNEL` are now shown in m³ and m³/h. The switch to L and L/min in `2.1.0`, made for the `HmIP-WSM` watering actuator (#404), had also applied to these channels, so readings were too small by a factor of 1000 (volume). The `HmIP-WSM` keeps L and L/min. See `BREAKINGCHANGES.md`.
+- **No more water entities on gas and electricity meters (#585):** energy sensor interface channels only get *Water Volume* and *Water Flow* when the HCU reports `IOptionalFeatureWaterVolume` or `IOptionalFeatureWaterFlow` as supported, and no longer get a *Reset Water Volume* button. Existing surplus entities are removed at the next start.
+
+### ✨ Improvements
+
+- **Selectable unit for water flow (#585):** *Water Flow* sensors now use the device class `volume_flow_rate`, so the display unit can be changed in the entity settings.
+
 ## 2.10.0 - 2026-12-29
 
 ### ✨ Improvements
