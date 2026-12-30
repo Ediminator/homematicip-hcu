@@ -7,7 +7,7 @@
 
 ---
 
-## Unreleased
+## 2.10.1 - 2026-12-30
 
 *Applies only to energy sensor interfaces such as the **HmIP-ESI-IND** and **HmIP-ESI**; the HmIP-WSM watering actuator is not affected:*
 
