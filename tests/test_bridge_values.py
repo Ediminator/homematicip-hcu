@@ -33,7 +33,6 @@ import voluptuous as vol
 
 from custom_components.hcu_integration.api import HcuApiClient
 from custom_components.hcu_integration.const import (
-    CONF_HA_DEVICES,
     CONTROL_ERROR_FAILED,
     CONTROL_ERROR_FEATURE_NOT_SUPPORTED,
     DOMAIN,
@@ -75,6 +74,7 @@ from custom_components.hcu_integration.const import (
     HA_FEATURE_WIND_SPEED,
     HA_FEATURE_WINDOW,
     PLUGIN_ID,
+    SUBENTRY_TYPE_BRIDGE_DEVICE,
 )
 from custom_components.hcu_integration.ha_entity_bridge import (
     _NUMERIC_FEATURES,
@@ -127,8 +127,8 @@ _BRIDGE_LOGGER = "custom_components.hcu_integration.ha_entity_bridge"
 
 
 @pytest.fixture
-def options_flow_env(mock_async_zeroconf: MagicMock):
-    """Set up zeroconf and patch async_setup_entry for options flow tests."""
+def subentry_flow_env(mock_async_zeroconf: MagicMock):
+    """Set up zeroconf and patch async_setup_entry for subentry flow tests."""
     with patch(
         "custom_components.hcu_integration.async_setup_entry",
         return_value=True,
@@ -2434,146 +2434,114 @@ def test_complete_and_legacy_devices_discovered_without_warning(
 
 
 # ---------------------------------------------------------------------------
-# 12. Options flow for ENERGY_METER
+# 12. Subentry flow for ENERGY_METER
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("with_type", [True, False])
-async def test_options_flow_edit_energy_only_meter(
+async def test_subentry_flow_edit_energy_only_meter(
     hass: HomeAssistant,
-    options_flow_env: MagicMock,
+    subentry_flow_env: MagicMock,
     with_type: bool,
 ) -> None:
     """Editing an energy-only meter requires power, prefills energy, and saves cleanly."""
-    meter_cfg: dict[str, Any] = {
-        "id": "em1",
-        "name": "Meter",
-        "features": {HA_FEATURE_ENERGY: "sensor.energy"},
-    }
+    data: dict[str, Any] = {"features": {HA_FEATURE_ENERGY: "sensor.energy"}}
     if with_type:
-        meter_cfg["type"] = HA_DEVICE_TYPE_ENERGY_METER
-
+        data["type"] = HA_DEVICE_TYPE_ENERGY_METER
     entry = MockConfigEntry(
         domain=DOMAIN,
-        options={CONF_HA_DEVICES: [meter_cfg]},
         unique_id="hcu-em-edit",
+        subentries_data=[
+            {
+                "data": data,
+                "subentry_type": SUBENTRY_TYPE_BRIDGE_DEVICE,
+                "title": "Meter",
+                "unique_id": "em1",
+            }
+        ],
     )
     entry.add_to_hass(hass)
+    subentry_id = next(iter(entry.subentries))
 
-    res_init = await hass.config_entries.options.async_init(entry.entry_id)
-    await hass.config_entries.options.async_configure(
-        res_init["flow_id"], user_input={"next_step_id": "ha_devices"}
-    )
-    await hass.config_entries.options.async_configure(
-        res_init["flow_id"], user_input={"next_step_id": "ha_devices_edit"}
-    )
-    res_form = await hass.config_entries.options.async_configure(
-        res_init["flow_id"], user_input={"device_id": "em1"}
-    )
+    res_form = await entry.start_subentry_reconfigure_flow(hass, subentry_id)
     assert res_form["type"] is FlowResultType.FORM
-    assert res_form["step_id"] == "ha_devices_edit"
+    assert res_form["step_id"] == "reconfigure"
 
     schema_keys = list(res_form["data_schema"].schema.keys())
-    assert [k.schema for k in schema_keys] == [
-        "name",
-        "power",
-        "energy",
-        "low_bat",
-        "sabotage",
-        "unreach",
-    ]
-    power_marker = schema_keys[1]
-    energy_marker = schema_keys[2]
+    assert [k.schema for k in schema_keys] == ["name", "power", "energy", "maintenance"]
+    _name, power_marker, energy_marker, _maintenance = schema_keys
     assert isinstance(power_marker, vol.Required)
     assert power_marker.default is vol.UNDEFINED
     assert isinstance(energy_marker, vol.Optional)
     assert energy_marker.description == {"suggested_value": "sensor.energy"}
 
     with pytest.raises(InvalidData) as exc_info:
-        await hass.config_entries.options.async_configure(
-            res_init["flow_id"],
+        await hass.config_entries.subentries.async_configure(
+            res_form["flow_id"],
             user_input={"name": "Meter", "energy": "sensor.energy"},
         )
     assert exc_info.value.schema_errors == {"power": "required key not provided"}
-    assert entry.options == {CONF_HA_DEVICES: [meter_cfg]}
+    assert entry.subentries[subentry_id].data == data
 
-    res_saved = await hass.config_entries.options.async_configure(
-        res_init["flow_id"],
+    res_saved = await hass.config_entries.subentries.async_configure(
+        res_form["flow_id"],
         user_input={
             "name": "Meter",
             "power": "sensor.power",
             "energy": "sensor.energy",
         },
     )
-    assert res_saved["type"] is FlowResultType.CREATE_ENTRY
-    assert res_saved["data"][CONF_HA_DEVICES] == [
-        {
-            "id": "em1",
-            "name": "Meter",
-            "type": HA_DEVICE_TYPE_ENERGY_METER,
-            "features": {
-                HA_FEATURE_POWER: "sensor.power",
-                HA_FEATURE_ENERGY: "sensor.energy",
-            },
-        }
-    ]
+    assert res_saved["type"] is FlowResultType.ABORT
+    assert res_saved["reason"] == "reconfigure_successful"
+    subentry = entry.subentries[subentry_id]
+    assert subentry.unique_id == "em1"
+    assert subentry.data == {
+        "type": HA_DEVICE_TYPE_ENERGY_METER,
+        "features": {
+            HA_FEATURE_POWER: "sensor.power",
+            HA_FEATURE_ENERGY: "sensor.energy",
+        },
+    }
 
 
-async def test_options_flow_add_energy_meter(
+async def test_subentry_flow_add_energy_meter(
     hass: HomeAssistant,
-    options_flow_env: MagicMock,
+    subentry_flow_env: MagicMock,
 ) -> None:
     """Adding an ENERGY_METER requires power and saves with type ENERGY_METER."""
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        options={CONF_HA_DEVICES: []},
-        unique_id="hcu-em-add",
-    )
+    entry = MockConfigEntry(domain=DOMAIN, unique_id="hcu-em-add")
     entry.add_to_hass(hass)
 
-    res_init = await hass.config_entries.options.async_init(entry.entry_id)
-    await hass.config_entries.options.async_configure(
-        res_init["flow_id"], user_input={"next_step_id": "ha_devices"}
+    res_init = await hass.config_entries.subentries.async_init(
+        (entry.entry_id, SUBENTRY_TYPE_BRIDGE_DEVICE), context={"source": "user"}
     )
-    await hass.config_entries.options.async_configure(
-        res_init["flow_id"], user_input={"next_step_id": "ha_devices_add"}
-    )
-    res_form = await hass.config_entries.options.async_configure(
+    res_form = await hass.config_entries.subentries.async_configure(
         res_init["flow_id"], user_input={"device_type": HA_DEVICE_TYPE_ENERGY_METER}
     )
-    assert res_form["type"] is FlowResultType.FORM
-    assert res_form["step_id"] == "ha_devices_add"
+    assert res_form["step_id"] == "device"
 
     schema_keys = list(res_form["data_schema"].schema.keys())
-    assert [k.schema for k in schema_keys] == [
-        "name",
-        "power",
-        "energy",
-        "low_bat",
-        "sabotage",
-        "unreach",
-    ]
+    assert [k.schema for k in schema_keys] == ["name", "power", "energy", "maintenance"]
     assert isinstance(schema_keys[1], vol.Required)
     assert schema_keys[1].default is vol.UNDEFINED
     assert isinstance(schema_keys[2], vol.Optional)
 
     with pytest.raises(InvalidData) as exc_info:
-        await hass.config_entries.options.async_configure(
-            res_init["flow_id"],
-            user_input={"name": "Meter"},
+        await hass.config_entries.subentries.async_configure(
+            res_init["flow_id"], user_input={"name": "Meter"}
         )
     assert exc_info.value.schema_errors == {"power": "required key not provided"}
 
-    res_saved = await hass.config_entries.options.async_configure(
-        res_init["flow_id"],
-        user_input={"name": "Meter", "power": "sensor.power"},
+    res_saved = await hass.config_entries.subentries.async_configure(
+        res_init["flow_id"], user_input={"name": "Meter", "power": "sensor.power"}
     )
     assert res_saved["type"] is FlowResultType.CREATE_ENTRY
-    saved = res_saved["data"][CONF_HA_DEVICES]
-    assert len(saved) == 1
-    assert saved[0]["name"] == "Meter"
-    assert saved[0]["type"] == HA_DEVICE_TYPE_ENERGY_METER
-    assert saved[0]["features"] == {HA_FEATURE_POWER: "sensor.power"}
+    (saved,) = entry.subentries.values()
+    assert saved.title == "Meter"
+    assert saved.data == {
+        "type": HA_DEVICE_TYPE_ENERGY_METER,
+        "features": {HA_FEATURE_POWER: "sensor.power"},
+    }
 
 
 # ---------------------------------------------------------------------------

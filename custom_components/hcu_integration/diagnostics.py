@@ -186,6 +186,15 @@ async def async_get_config_entry_diagnostics(
         "title": config_entry.title,
         "data": async_redact_data(dict(config_entry.data), TO_REDACT_CONFIG),
         "options": async_redact_data(dict(config_entry.options), TO_REDACT_CONFIG),
+        "subentries": [
+            {
+                "type": subentry.subentry_type,
+                "title": subentry.title,
+                "unique_id": subentry.unique_id,
+                "data": async_redact_data(dict(subentry.data), TO_REDACT_CONFIG),
+            }
+            for subentry in config_entry.subentries.values()
+        ],
     }
 
     # Look devices up within this config entry. A global identifier lookup

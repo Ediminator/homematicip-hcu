@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from datetime import datetime, timedelta
 import json
 from pathlib import Path
@@ -27,11 +28,11 @@ from custom_components.hcu_integration.const import (
     CONF_APP_TOKEN,
     CONF_AUTH_TYPE,
     CONF_COMFORT_TEMPERATURE,
-    CONF_HA_DEVICES,
     CONF_PLUGIN_TOKEN,
     DOMAIN,
     HA_DEVICE_TYPE_FEATURES,
     HA_MAINTENANCE_FEATURE_KEYS,
+    SUBENTRY_TYPE_BRIDGE_DEVICE,
 )
 from custom_components.hcu_integration.ha_entity_bridge import (
     _ALLOWED_CLIMATE_OPERATION_MODES,
@@ -94,30 +95,67 @@ def _expected_help_fields(step_id: str, step_data: dict[str, Any]) -> set[str]:
     """Return the form field keys expected to have help texts for a step."""
     data_keys = set(step_data.get("data", {}))
     expected = data_keys - LABEL_ONLY.get(step_id, set())
-    if step_id == "ha_devices_add":
-        expected = {k for k in expected if not k.startswith("device_type_option_")}
-    return expected
+    return {k for k in expected if not k.startswith("device_type_option_")}
 
 
-async def _reach_bridge_step(
-    hass: HomeAssistant, step_id: str, devices: list[dict[str, Any]]
-) -> dict[str, Any]:
-    """Drive the options flow to the first form of a bridge management step."""
+def _bridge_strings(path: Path) -> dict[str, Any]:
+    """Return the translations of the virtual HCU device subentry."""
+    return _load_json(path)["config_subentries"][SUBENTRY_TYPE_BRIDGE_DEVICE]
+
+
+def _iter_forms(data: dict[str, Any]) -> Iterator[tuple[str, str, dict[str, Any]]]:
+    """Yield (section, step, texts) of all forms, including collapsible sections."""
+    for section in ("config", "options"):
+        for step_id, step_data in data[section]["step"].items():
+            yield section, step_id, step_data
+    for subentry_type, subentry_data in data["config_subentries"].items():
+        for step_id, step_data in subentry_data["step"].items():
+            yield subentry_type, step_id, step_data
+            for name, section_data in step_data.get("sections", {}).items():
+                yield subentry_type, f"{step_id}.{name}", section_data
+
+
+def _bridge_entry(
+    hass: HomeAssistant, device_type: str | None = None
+) -> MockConfigEntry:
+    """Add an entry, optionally with one virtual HCU device."""
     entry = MockConfigEntry(
         domain=DOMAIN,
         data={CONF_HOST: "192.0.2.10", CONF_AUTH_TYPE: AUTH_TYPE_PLUGIN},
-        options={CONF_HA_DEVICES: devices},
         unique_id="hcu-bridge-1",
+        subentries_data=[
+            {
+                "data": {"type": device_type, "features": {}},
+                "subentry_type": SUBENTRY_TYPE_BRIDGE_DEVICE,
+                "title": f"Device {device_type}",
+                "unique_id": "dev-1",
+            }
+        ]
+        if device_type
+        else [],
     )
     entry.add_to_hass(hass)
-    res = await hass.config_entries.options.async_init(entry.entry_id)
-    res = await hass.config_entries.options.async_configure(
-        res["flow_id"], user_input={"next_step_id": "ha_devices"}
-    )
-    assert res["type"] is FlowResultType.MENU
-    return await hass.config_entries.options.async_configure(
-        res["flow_id"], user_input={"next_step_id": step_id}
-    )
+    return entry
+
+
+def _assert_bridge_form(result: dict[str, Any], step_id: str, device_type: str) -> None:
+    """The form shows the fields of the type, each with label and help text."""
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == step_id
+    schema = result["data_schema"].schema
+    spec = HA_DEVICE_TYPE_FEATURES[device_type]
+    fields = {str(key) for key in schema}
+    assert fields == {"name", *spec["required"], *spec["optional"], "maintenance"}
+    section_fields = {str(key) for key in schema["maintenance"].schema.schema}
+    assert section_fields == set(HA_MAINTENANCE_FEATURE_KEYS)
+
+    texts = _bridge_strings(INTEGRATION_DIR / "strings.json")["step"][step_id]
+    for shown, step in (
+        (fields - {"maintenance"}, texts),
+        (section_fields, texts["sections"]["maintenance"]),
+    ):
+        assert shown <= set(step["data"])
+        assert shown <= set(step["data_description"])
 
 
 async def _reach_step(
@@ -234,23 +272,21 @@ async def _reach_step(
 @pytest.mark.parametrize("path", TRANSLATION_FILES, ids=lambda p: p.name)
 def test_every_form_field_has_help_text(path: Path) -> None:
     """Every setup and options form field has a non-empty help text."""
-    data = _load_json(path)
     mismatches: list[str] = []
-    for section in ("config", "options"):
-        for step_id, step_data in data[section]["step"].items():
-            expected_fields = _expected_help_fields(step_id, step_data)
-            descriptions = step_data.get("data_description", {})
-            if set(descriptions) != expected_fields:
+    for section, step_id, step_data in _iter_forms(_load_json(path)):
+        expected_fields = _expected_help_fields(step_id, step_data)
+        descriptions = step_data.get("data_description", {})
+        if set(descriptions) != expected_fields:
+            mismatches.append(
+                f"{section}.step.{step_id}: "
+                f"missing={sorted(expected_fields - set(descriptions))}, "
+                f"extra={sorted(set(descriptions) - expected_fields)}"
+            )
+        for key, text in descriptions.items():
+            if not isinstance(text, str) or not text.strip():
                 mismatches.append(
-                    f"{section}.step.{step_id}: "
-                    f"missing={sorted(expected_fields - set(descriptions))}, "
-                    f"extra={sorted(set(descriptions) - expected_fields)}"
+                    f"{section}.step.{step_id}.data_description.{key}: empty"
                 )
-            for key, text in descriptions.items():
-                if not isinstance(text, str) or not text.strip():
-                    mismatches.append(
-                        f"{section}.step.{step_id}.data_description.{key}: empty"
-                    )
     assert not mismatches, f"{path.name} mismatches:\n" + "\n".join(mismatches)
 
 
@@ -361,24 +397,25 @@ def test_english_translation_equals_strings() -> None:
     en_data = _load_json(INTEGRATION_DIR / "translations" / "en.json")
     assert en_data["config"] == strings_data["config"]
     assert en_data["options"] == strings_data["options"]
+    assert en_data["config_subentries"] == strings_data["config_subentries"]
 
 
 @pytest.mark.parametrize("path", TRANSLATION_FILES, ids=lambda p: p.name)
 def test_device_type_labels_match_device_types(path: Path) -> None:
-    """Device type option labels exist only in ha_devices_add and match all types."""
-    data = _load_json(path)
-    found: dict[tuple[str, str], set[str]] = {}
-    for section in ("config", "options"):
-        for step_id, step_data in data[section]["step"].items():
-            option_keys = {
+    """Device type option labels exist only in the type step and match all types."""
+    found = {
+        (section, step_id): option_keys
+        for section, step_id, step_data in _iter_forms(_load_json(path))
+        if (
+            option_keys := {
                 key
                 for key in step_data.get("data", {})
                 if key.startswith("device_type_option_")
             }
-            if option_keys:
-                found[(section, step_id)] = option_keys
+        )
+    }
     assert found == {
-        ("options", "ha_devices_add"): {
+        (SUBENTRY_TYPE_BRIDGE_DEVICE, "user"): {
             f"device_type_option_{device_type}"
             for device_type in HA_DEVICE_TYPE_FEATURES
         }
@@ -386,45 +423,23 @@ def test_device_type_labels_match_device_types(path: Path) -> None:
 
 
 @pytest.mark.parametrize("path", TRANSLATION_FILES, ids=lambda p: p.name)
-def test_bridge_help_text_counts_and_parity(path: Path) -> None:
-    """Bridge add, edit, and remove steps have complete, matching help texts."""
-    steps = _load_json(path)["options"]["step"]
-    assert "data_description" not in steps["ha_devices"]
+def test_bridge_help_texts_match_device_types(path: Path) -> None:
+    """The add and edit forms describe every device type field in the same way."""
+    steps = _bridge_strings(path)["step"]
+    device, edit = steps["device"], steps["reconfigure"]
+    for key in ("data", "data_description", "sections"):
+        assert device[key] == edit[key]
 
-    add_desc = steps["ha_devices_add"].get("data_description", {})
-    edit_desc = steps["ha_devices_edit"].get("data_description", {})
-    remove_desc = steps["ha_devices_remove"].get("data_description", {})
-
-    assert len(add_desc) == 43
-    assert len(edit_desc) == 43
-    assert set(remove_desc) == {"device_ids"}
-    assert set(add_desc) - set(edit_desc) == {"device_type"}
-    assert set(edit_desc) - set(add_desc) == {"device_id"}
-
-    shared = sorted(set(add_desc) & set(edit_desc))
-    assert len(shared) == 42
-    assert {k: edit_desc[k] for k in shared} == {k: add_desc[k] for k in shared}
+    expected = {"name"}
+    for spec in HA_DEVICE_TYPE_FEATURES.values():
+        expected.update(spec["required"], spec["optional"])
+    assert set(device["data_description"]) == expected
+    assert set(device["sections"]["maintenance"]["data_description"]) == set(
+        HA_MAINTENANCE_FEATURE_KEYS
+    )
 
     threshold = "1,01" if path.name == "de.json" else "1.01"
-    assert threshold in add_desc["shutter_level"]
-    assert threshold in edit_desc["shutter_level"]
-
-
-def test_bridge_help_fields_match_device_types() -> None:
-    """Bridge add and edit help text keys cover every device type field."""
-    steps = _load_json(INTEGRATION_DIR / "strings.json")["options"]["step"]
-    expected_shared: set[str] = {"name", *HA_MAINTENANCE_FEATURE_KEYS}
-    for spec in HA_DEVICE_TYPE_FEATURES.values():
-        expected_shared.update(spec["required"])
-        expected_shared.update(spec["optional"])
-
-    assert len(expected_shared) == 42
-    assert set(steps["ha_devices_add"].get("data_description", {})) == (
-        expected_shared | {"device_type"}
-    )
-    assert set(steps["ha_devices_edit"].get("data_description", {})) == (
-        expected_shared | {"device_id"}
-    )
+    assert threshold in device["data_description"]["shutter_level"]
 
 
 @pytest.mark.parametrize(
@@ -440,39 +455,38 @@ def test_all_help_texts_follow_style(lang: str, path: Path) -> None:
     violations: list[str] = []
     checked_keys: set[tuple[str, str, str]] = set()
 
-    for section in ("config", "options"):
-        for step_id, step_data in data[section]["step"].items():
-            for field, text in step_data.get("data_description", {}).items():
-                key = (section, step_id, field)
-                checked_keys.add(key)
-                if (
-                    not isinstance(text, str)
-                    or text != text.strip()
-                    or not text.endswith(".")
-                ):
-                    violations.append(
-                        f"{lang} {section}.{step_id}.{field}: invalid end/whitespace {text!r}"
-                    )
-                if isinstance(text, str) and STYLE_FORBIDDEN_RE.search(text):
-                    violations.append(
-                        f"{lang} {section}.{step_id}.{field}: forbidden token {text!r}"
-                    )
-                if (
-                    lang == "de"
-                    and isinstance(text, str)
-                    and key not in LEGACY_GERMAN_ADDRESS_EXEMPTIONS
-                    and GERMAN_ADDRESS_RE.search(text)
-                ):
-                    violations.append(
-                        f"{lang} {section}.{step_id}.{field}: German address {text!r}"
-                    )
+    for section, step_id, step_data in _iter_forms(data):
+        for field, text in step_data.get("data_description", {}).items():
+            key = (section, step_id, field)
+            checked_keys.add(key)
+            if (
+                not isinstance(text, str)
+                or text != text.strip()
+                or not text.endswith(".")
+            ):
+                violations.append(
+                    f"{lang} {section}.{step_id}.{field}: invalid end/whitespace {text!r}"
+                )
+            if isinstance(text, str) and STYLE_FORBIDDEN_RE.search(text):
+                violations.append(
+                    f"{lang} {section}.{step_id}.{field}: forbidden token {text!r}"
+                )
+            if (
+                lang == "de"
+                and isinstance(text, str)
+                and key not in LEGACY_GERMAN_ADDRESS_EXEMPTIONS
+                and GERMAN_ADDRESS_RE.search(text)
+            ):
+                violations.append(
+                    f"{lang} {section}.{step_id}.{field}: German address {text!r}"
+                )
 
     assert not violations, "\n".join(violations)
     for required_key in (
         ("config", "user", "host"),
-        ("options", "ha_devices_add", "shutter_level"),
-        ("options", "ha_devices_edit", "device_id"),
-        ("options", "ha_devices_remove", "device_ids"),
+        (SUBENTRY_TYPE_BRIDGE_DEVICE, "user", "device_type"),
+        (SUBENTRY_TYPE_BRIDGE_DEVICE, "device", "shutter_level"),
+        (SUBENTRY_TYPE_BRIDGE_DEVICE, "reconfigure.maintenance", "unreach"),
     ):
         assert required_key in checked_keys
 
@@ -481,7 +495,6 @@ def test_legacy_german_address_exemptions_are_still_needed() -> None:
     """Each exempted non-bridge German help text still matches the address rule."""
     de_data = _load_json(INTEGRATION_DIR / "translations" / "de.json")
     for section, step_id, field in LEGACY_GERMAN_ADDRESS_EXEMPTIONS:
-        assert not step_id.startswith("ha_devices")
         text = de_data[section]["step"][step_id]["data_description"][field]
         assert GERMAN_ADDRESS_RE.search(text), (
             f"Exemption no longer needed for {section}.{step_id}.{field}"
@@ -489,7 +502,7 @@ def test_legacy_german_address_exemptions_are_still_needed() -> None:
 
 
 @pytest.mark.parametrize("path", TRANSLATION_FILES, ids=lambda p: p.name)
-@pytest.mark.parametrize("step_id", ["ha_devices_add", "ha_devices_edit"])
+@pytest.mark.parametrize("step_id", ["device", "reconfigure"])
 @pytest.mark.parametrize(
     ("field", "allowed_values"),
     [
@@ -502,151 +515,42 @@ def test_bridge_enum_help_texts_name_the_allowed_values(
     path: Path, step_id: str, field: str, allowed_values: frozenset[str]
 ) -> None:
     """Bridge enum help texts list the exact uppercase values accepted by the bridge."""
-    descriptions = _load_json(path)["options"]["step"][step_id].get(
-        "data_description", {}
-    )
+    descriptions = _bridge_strings(path)["step"][step_id]["data_description"]
     assert field in descriptions
     mentioned = set(re.findall(r"\b[A-Z]{4,}\b", descriptions[field]))
     assert mentioned == allowed_values
 
 
-@pytest.mark.asyncio
-async def test_bridge_add_type_selection_shows_described_field(
-    hass: HomeAssistant,
+@pytest.mark.parametrize("device_type", list(HA_DEVICE_TYPE_FEATURES))
+async def test_bridge_add_forms_have_labels_and_help_texts(
+    hass: HomeAssistant, device_type: str
 ) -> None:
-    """The first add form renders device_type with labels and help text."""
-    result = await _reach_bridge_step(hass, "ha_devices_add", [])
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "ha_devices_add"
-
-    fields = {str(key) for key in result["data_schema"].schema}
-    assert fields == {"device_type"}
-
-    step_data = _load_json(INTEGRATION_DIR / "strings.json")["options"]["step"][
-        "ha_devices_add"
-    ]
-    assert "device_type" in step_data.get("data", {})
-    assert "device_type" in step_data.get("data_description", {})
-
-    selector_options = result["data_schema"].schema["device_type"].config["options"]
-    expected_options = [
-        (device_type, step_data["data"][f"device_type_option_{device_type}"])
-        for device_type in HA_DEVICE_TYPE_FEATURES
-    ]
+    """The type selection is translated and leads to the form of the type."""
+    entry = _bridge_entry(hass)
+    result = await hass.config_entries.subentries.async_init(
+        (entry.entry_id, SUBENTRY_TYPE_BRIDGE_DEVICE), context={"source": "user"}
+    )
+    assert result["step_id"] == "user"
+    schema = result["data_schema"].schema
+    assert {str(key) for key in schema} == {"device_type"}
+    labels = _bridge_strings(INTEGRATION_DIR / "strings.json")["step"]["user"]["data"]
     assert [
-        (opt["value"], opt["label"]) for opt in selector_options
-    ] == expected_options
+        (opt["value"], opt["label"]) for opt in schema["device_type"].config["options"]
+    ] == [(t, labels[f"device_type_option_{t}"]) for t in HA_DEVICE_TYPE_FEATURES]
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], user_input={"device_type": device_type}
+    )
+    _assert_bridge_form(result, "device", device_type)
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("device_type", list(HA_DEVICE_TYPE_FEATURES))
-async def test_bridge_add_form_fields_have_label_and_help_text(
+async def test_bridge_edit_form_has_labels_and_help_texts(
     hass: HomeAssistant, device_type: str
 ) -> None:
-    """Every field shown on the add device form has a label and help text."""
-    res = await _reach_bridge_step(hass, "ha_devices_add", [])
-    result = await hass.config_entries.options.async_configure(
-        res["flow_id"], user_input={"device_type": device_type}
+    """Editing opens the form of the device directly."""
+    entry = _bridge_entry(hass, device_type)
+    result = await entry.start_subentry_reconfigure_flow(
+        hass, next(iter(entry.subentries))
     )
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "ha_devices_add"
-
-    fields = {str(key) for key in result["data_schema"].schema}
-    spec = HA_DEVICE_TYPE_FEATURES[device_type]
-    expected = {
-        "name",
-        *spec["required"],
-        *spec["optional"],
-        *HA_MAINTENANCE_FEATURE_KEYS,
-    }
-    assert fields == expected
-
-    step_data = _load_json(INTEGRATION_DIR / "strings.json")["options"]["step"][
-        "ha_devices_add"
-    ]
-    assert fields <= set(step_data.get("data", {}))
-    assert fields <= set(step_data.get("data_description", {}))
-
-
-@pytest.mark.asyncio
-async def test_bridge_edit_device_selection_shows_described_field(
-    hass: HomeAssistant,
-) -> None:
-    """The first edit form renders device_id with label and help text."""
-    devices = [
-        {"id": f"dev_{t.lower()}", "name": f"Device {t}", "type": t, "features": {}}
-        for t in HA_DEVICE_TYPE_FEATURES
-    ]
-    result = await _reach_bridge_step(hass, "ha_devices_edit", devices)
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "ha_devices_edit"
-
-    fields = {str(key) for key in result["data_schema"].schema}
-    assert fields == {"device_id"}
-
-    step_data = _load_json(INTEGRATION_DIR / "strings.json")["options"]["step"][
-        "ha_devices_edit"
-    ]
-    assert "device_id" in step_data.get("data", {})
-    assert "device_id" in step_data.get("data_description", {})
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("device_type", list(HA_DEVICE_TYPE_FEATURES))
-async def test_bridge_edit_form_fields_have_label_and_help_text(
-    hass: HomeAssistant, device_type: str
-) -> None:
-    """Every field shown on the edit device form has a label and help text."""
-    dev_id = f"dev_{device_type.lower()}"
-    devices = [
-        {
-            "id": dev_id,
-            "name": f"Device {device_type}",
-            "type": device_type,
-            "features": {},
-        }
-    ]
-    res = await _reach_bridge_step(hass, "ha_devices_edit", devices)
-    result = await hass.config_entries.options.async_configure(
-        res["flow_id"], user_input={"device_id": dev_id}
-    )
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "ha_devices_edit"
-
-    fields = {str(key) for key in result["data_schema"].schema}
-    spec = HA_DEVICE_TYPE_FEATURES[device_type]
-    expected = {
-        "name",
-        *spec["required"],
-        *spec["optional"],
-        *HA_MAINTENANCE_FEATURE_KEYS,
-    }
-    assert fields == expected
-
-    step_data = _load_json(INTEGRATION_DIR / "strings.json")["options"]["step"][
-        "ha_devices_edit"
-    ]
-    assert fields <= set(step_data.get("data", {}))
-    assert fields <= set(step_data.get("data_description", {}))
-
-
-@pytest.mark.asyncio
-async def test_bridge_remove_form_field_has_label_and_help_text(
-    hass: HomeAssistant,
-) -> None:
-    """The remove device form renders device_ids with label and help text."""
-    devices = [
-        {"id": "dev_light", "name": "Device LIGHT", "type": "LIGHT", "features": {}}
-    ]
-    result = await _reach_bridge_step(hass, "ha_devices_remove", devices)
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "ha_devices_remove"
-
-    fields = {str(key) for key in result["data_schema"].schema}
-    assert fields == {"device_ids"}
-
-    step_data = _load_json(INTEGRATION_DIR / "strings.json")["options"]["step"][
-        "ha_devices_remove"
-    ]
-    assert fields == set(step_data.get("data", {}))
-    assert fields == set(step_data.get("data_description", {}))
+    _assert_bridge_form(result, "reconfigure", device_type)

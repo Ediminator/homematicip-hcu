@@ -27,7 +27,6 @@ import voluptuous as vol
 
 from custom_components.hcu_integration.api import HcuApiClient
 from custom_components.hcu_integration.const import (
-    CONF_HA_DEVICES,
     CONTROL_ERROR_FAILED,
     CONTROL_ERROR_FEATURE_NOT_SUPPORTED,
     DOMAIN,
@@ -52,6 +51,7 @@ from custom_components.hcu_integration.const import (
     HA_FEATURE_SUPPLY_TEMPERATURE,
     HA_FEATURE_TEMPERATURE,
     PLUGIN_ID,
+    SUBENTRY_TYPE_BRIDGE_DEVICE,
 )
 from custom_components.hcu_integration.ha_entity_bridge import (
     _CONTROLLABLE_DEVICE_TYPES,
@@ -140,8 +140,8 @@ _BRIDGE_LOGGER = "custom_components.hcu_integration.ha_entity_bridge"
 
 
 @pytest.fixture
-def options_flow_env(mock_async_zeroconf: MagicMock):
-    """Set up zeroconf and patch async_setup_entry for options flow tests."""
+def subentry_flow_env(mock_async_zeroconf: MagicMock):
+    """Set up zeroconf and patch async_setup_entry for subentry flow tests."""
     with patch(
         "custom_components.hcu_integration.async_setup_entry",
         return_value=True,
@@ -2716,7 +2716,7 @@ async def test_api_client_control_request_failure_roundtrip(
 
 
 # ---------------------------------------------------------------------------
-# 14. Options flow selector domains and validation
+# 14. Subentry flow selector domains and validation
 # ---------------------------------------------------------------------------
 
 
@@ -2725,35 +2725,36 @@ async def _open_add_device_form(
     device_type: str,
     unique_id: str,
 ) -> tuple[MockConfigEntry, dict[str, Any]]:
-    """Navigate the options flow to the ha_devices_add form for device_type."""
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        options={CONF_HA_DEVICES: []},
-        unique_id=unique_id,
-    )
+    """Navigate the subentry flow to the device form for device_type."""
+    entry = MockConfigEntry(domain=DOMAIN, unique_id=unique_id)
     entry.add_to_hass(hass)
 
-    res_init = await hass.config_entries.options.async_init(entry.entry_id)
-    await hass.config_entries.options.async_configure(
-        res_init["flow_id"], user_input={"next_step_id": "ha_devices"}
+    res_init = await hass.config_entries.subentries.async_init(
+        (entry.entry_id, SUBENTRY_TYPE_BRIDGE_DEVICE), context={"source": "user"}
     )
-    await hass.config_entries.options.async_configure(
-        res_init["flow_id"], user_input={"next_step_id": "ha_devices_add"}
-    )
-    res_form = await hass.config_entries.options.async_configure(
+    res_form = await hass.config_entries.subentries.async_configure(
         res_init["flow_id"], user_input={"device_type": device_type}
     )
     assert res_form["type"] is FlowResultType.FORM
-    assert res_form["step_id"] == "ha_devices_add"
+    assert res_form["step_id"] == "device"
     return entry, res_form
 
 
-async def test_options_flow_thermostat_domains_and_validation(
+def _assert_maintenance_section(schema: dict[Any, Any], marker: Any) -> None:
+    """The collapsed maintenance section offers binary sensors only."""
+    maintenance = schema[marker]
+    assert maintenance.options == {"collapsed": True}
+    fields = maintenance.schema.schema
+    assert [m.schema for m in fields] == ["low_bat", "sabotage", "unreach"]
+    assert all(sel.config["domain"] == ["binary_sensor"] for sel in fields.values())
+
+
+async def test_subentry_flow_thermostat_domains_and_validation(
     hass: HomeAssistant,
-    options_flow_env: MagicMock,
+    subentry_flow_env: MagicMock,
 ) -> None:
     """Thermostat form offers climate/number/input_number and validates domains."""
-    _entry, res_form = await _open_add_device_form(
+    entry, res_form = await _open_add_device_form(
         hass, HA_DEVICE_TYPE_THERMOSTAT, "hcu-add-th"
     )
     schema = res_form["data_schema"].schema
@@ -2764,9 +2765,7 @@ async def test_options_flow_thermostat_domains_and_validation(
         "temperature",
         "humidity",
         "co2",
-        "low_bat",
-        "sabotage",
-        "unreach",
+        "maintenance",
     ]
     assert isinstance(markers["set_point_temp"], vol.Required)
     assert schema[markers["set_point_temp"]].config["domain"] == [
@@ -2777,11 +2776,10 @@ async def test_options_flow_thermostat_domains_and_validation(
     assert schema[markers["temperature"]].config["domain"] == ["sensor", "climate"]
     assert schema[markers["humidity"]].config["domain"] == ["sensor", "climate"]
     assert schema[markers["co2"]].config["domain"] == ["sensor"]
-    for m_key in ("low_bat", "sabotage", "unreach"):
-        assert schema[markers[m_key]].config["domain"] == ["binary_sensor"]
+    _assert_maintenance_section(schema, markers["maintenance"])
 
     with pytest.raises(InvalidData) as exc_info:
-        await hass.config_entries.options.async_configure(
+        await hass.config_entries.subentries.async_configure(
             res_form["flow_id"],
             user_input={"name": "T", "set_point_temp": "sensor.x"},
         )
@@ -2789,7 +2787,7 @@ async def test_options_flow_thermostat_domains_and_validation(
         "set_point_temp": "Entity sensor.x belongs to domain sensor, expected ['climate', 'number', 'input_number']"
     }
 
-    res_saved = await hass.config_entries.options.async_configure(
+    res_saved = await hass.config_entries.subentries.async_configure(
         res_form["flow_id"],
         user_input={
             "name": "T",
@@ -2800,11 +2798,11 @@ async def test_options_flow_thermostat_domains_and_validation(
         },
     )
     assert res_saved["type"] is FlowResultType.CREATE_ENTRY
-    saved = res_saved["data"][CONF_HA_DEVICES]
+    saved = list(entry.subentries.values())
     assert len(saved) == 1
-    assert saved[0]["name"] == "T"
-    assert saved[0]["type"] == HA_DEVICE_TYPE_THERMOSTAT
-    assert saved[0]["features"] == {
+    assert saved[0].title == "T"
+    assert saved[0].data["type"] == HA_DEVICE_TYPE_THERMOSTAT
+    assert saved[0].data["features"] == {
         HA_FEATURE_TEMPERATURE: "climate.room",
         HA_FEATURE_HUMIDITY: "climate.room",
         HA_FEATURE_CO2: "sensor.co2",
@@ -2812,12 +2810,12 @@ async def test_options_flow_thermostat_domains_and_validation(
     }
 
 
-async def test_options_flow_window_covering_domains_and_validation(
+async def test_subentry_flow_window_covering_domains_and_validation(
     hass: HomeAssistant,
-    options_flow_env: MagicMock,
+    subentry_flow_env: MagicMock,
 ) -> None:
     """Window covering form offers cover/number/input_number and validates domains."""
-    _entry, res_form = await _open_add_device_form(
+    entry, res_form = await _open_add_device_form(
         hass, HA_DEVICE_TYPE_WINDOW_COVERING, "hcu-add-wc"
     )
     schema = res_form["data_schema"].schema
@@ -2827,9 +2825,7 @@ async def test_options_flow_window_covering_domains_and_validation(
         "shutter_level",
         "slats_level",
         "shutter_direction",
-        "low_bat",
-        "sabotage",
-        "unreach",
+        "maintenance",
     ]
     assert isinstance(markers["shutter_level"], vol.Required)
     assert schema[markers["shutter_level"]].config["domain"] == [
@@ -2843,11 +2839,10 @@ async def test_options_flow_window_covering_domains_and_validation(
         "input_number",
     ]
     assert schema[markers["shutter_direction"]].config["domain"] == ["sensor", "select"]
-    for m_key in ("low_bat", "sabotage", "unreach"):
-        assert schema[markers[m_key]].config["domain"] == ["binary_sensor"]
+    _assert_maintenance_section(schema, markers["maintenance"])
 
     with pytest.raises(InvalidData) as exc_info:
-        await hass.config_entries.options.async_configure(
+        await hass.config_entries.subentries.async_configure(
             res_form["flow_id"],
             user_input={
                 "name": "B",
@@ -2859,7 +2854,7 @@ async def test_options_flow_window_covering_domains_and_validation(
         "shutter_direction": "Entity cover.blind belongs to domain cover, expected ['sensor', 'select']"
     }
 
-    res_saved = await hass.config_entries.options.async_configure(
+    res_saved = await hass.config_entries.subentries.async_configure(
         res_form["flow_id"],
         user_input={
             "name": "B",
@@ -2869,23 +2864,23 @@ async def test_options_flow_window_covering_domains_and_validation(
         },
     )
     assert res_saved["type"] is FlowResultType.CREATE_ENTRY
-    saved = res_saved["data"][CONF_HA_DEVICES]
+    saved = list(entry.subentries.values())
     assert len(saved) == 1
-    assert saved[0]["name"] == "B"
-    assert saved[0]["type"] == HA_DEVICE_TYPE_WINDOW_COVERING
-    assert saved[0]["features"] == {
+    assert saved[0].title == "B"
+    assert saved[0].data["type"] == HA_DEVICE_TYPE_WINDOW_COVERING
+    assert saved[0].data["features"] == {
         HA_FEATURE_SHUTTER_LEVEL: "cover.blind",
         HA_FEATURE_SLATS_LEVEL: "cover.blind",
         HA_FEATURE_SHUTTER_DIRECTION: "select.dir",
     }
 
 
-async def test_options_flow_heat_pump_domains_and_validation(
+async def test_subentry_flow_heat_pump_domains_and_validation(
     hass: HomeAssistant,
-    options_flow_env: MagicMock,
+    subentry_flow_env: MagicMock,
 ) -> None:
     """Heat pump form offers select and input_select and validates domains."""
-    _entry, res_form = await _open_add_device_form(
+    entry, res_form = await _open_add_device_form(
         hass, HA_DEVICE_TYPE_HEAT_PUMP, "hcu-add-hp"
     )
     schema = res_form["data_schema"].schema
@@ -2898,9 +2893,7 @@ async def test_options_flow_heat_pump_domains_and_validation(
         "presence_mode",
         "hot_water_boost",
         "supply_temperature",
-        "low_bat",
-        "sabotage",
-        "unreach",
+        "maintenance",
     ]
     assert isinstance(markers["climate_operation_mode"], vol.Required)
     assert schema[markers["climate_operation_mode"]].config["domain"] == [
@@ -2924,11 +2917,10 @@ async def test_options_flow_heat_pump_domains_and_validation(
         "input_boolean",
     ]
     assert schema[markers["supply_temperature"]].config["domain"] == ["sensor"]
-    for m_key in ("low_bat", "sabotage", "unreach"):
-        assert schema[markers[m_key]].config["domain"] == ["binary_sensor"]
+    _assert_maintenance_section(schema, markers["maintenance"])
 
     with pytest.raises(InvalidData) as exc_info:
-        await hass.config_entries.options.async_configure(
+        await hass.config_entries.subentries.async_configure(
             res_form["flow_id"],
             user_input={"name": "H", "climate_operation_mode": "climate.x"},
         )
@@ -2936,7 +2928,7 @@ async def test_options_flow_heat_pump_domains_and_validation(
         "climate_operation_mode": "Entity climate.x belongs to domain climate, expected ['select', 'input_select']"
     }
 
-    res_saved = await hass.config_entries.options.async_configure(
+    res_saved = await hass.config_entries.subentries.async_configure(
         res_form["flow_id"],
         user_input={
             "name": "H",
@@ -2946,11 +2938,11 @@ async def test_options_flow_heat_pump_domains_and_validation(
         },
     )
     assert res_saved["type"] is FlowResultType.CREATE_ENTRY
-    saved = res_saved["data"][CONF_HA_DEVICES]
+    saved = list(entry.subentries.values())
     assert len(saved) == 1
-    assert saved[0]["name"] == "H"
-    assert saved[0]["type"] == HA_DEVICE_TYPE_HEAT_PUMP
-    assert saved[0]["features"] == {
+    assert saved[0].title == "H"
+    assert saved[0].data["type"] == HA_DEVICE_TYPE_HEAT_PUMP
+    assert saved[0].data["features"] == {
         HA_FEATURE_CLIMATE_OPERATION_MODE: "input_select.mode",
         HA_FEATURE_PRESENCE_MODE: "input_select.presence",
         HA_FEATURE_HOT_WATER_BOOST: "input_boolean.boost",

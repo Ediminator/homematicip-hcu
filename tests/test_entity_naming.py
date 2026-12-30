@@ -70,7 +70,7 @@ async def test_migration_removes_entity_prefix_and_explains_why(
 
     assert await async_migrate_entry(hass, entry)
 
-    assert entry.version == 7
+    assert entry.version == 8
     assert "entity_prefix" not in entry.data
     issue = ir.async_get(hass).async_get_issue(
         DOMAIN, f"entity_prefix_removed_{entry.entry_id}"
@@ -87,5 +87,5 @@ async def test_migration_without_prefix_creates_no_issue(hass: HomeAssistant) ->
 
     assert await async_migrate_entry(hass, entry)
 
-    assert entry.version == 7
+    assert entry.version == 8
     assert not ir.async_get(hass).issues

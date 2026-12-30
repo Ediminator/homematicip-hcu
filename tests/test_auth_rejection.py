@@ -106,7 +106,7 @@ def _make_entry(
     entry = MockConfigEntry(
         domain=DOMAIN,
         title="Homematic IP HCU",
-        version=7,
+        version=8,
         data=data,
         unique_id=TEST_SGTIN,
         entry_id=entry_id,

@@ -2,7 +2,7 @@
 
 All notable changes to the Homematic IP Local (HCU) integration will be documented in this file.
 
-## 2.10.1 - 2026-12-30
+## 2.11.0 - 2026-12-30
 
 ### 🐛 Fixes
 
@@ -11,6 +11,7 @@ All notable changes to the Homematic IP Local (HCU) integration will be document
 
 ### ✨ Improvements
 
+- **Virtual HCU devices directly on the integration page (#584):** the HA Entity Bridge now uses config subentries. **Add virtual HCU device** is available on the integration page and in the ⋮ menu of the HCU, and every device is listed by name below its HCU, where it can be edited and deleted directly. Maintenance entities moved to a collapsible section, and App User entries explain right away that the bridge needs a Plugin User or DualBridge. Existing devices are migrated automatically with the same IDs, names, types and entities (config entry version 8). The *Home Assistant Entities → HCU* menu in the options is gone. See `BREAKINGCHANGES.md`.
 - **Selectable unit for water flow (#585):** *Water Flow* sensors now use the device class `volume_flow_rate`, so the display unit can be changed in the entity settings.
 
 ## 2.10.0 - 2026-12-29

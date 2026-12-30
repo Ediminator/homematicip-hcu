@@ -4,86 +4,42 @@
 
 The HA Entity Bridge exposes Home Assistant entities to the HCU as virtual plugin devices. The HCU sees them as native devices with typed features (for example `switchState`, `actualTemperature`, `maintenance`). It can display them, use them in automations, and control the controllable types.
 
-The feature is configured via **Settings → Integrations → HCU → Configure → Home Assistant Entities → HCU**.
+The feature is configured via **Settings → Devices & services → Homematic IP Local (HCU) → Add virtual HCU device**.
 
 ---
 
-## Options Flow Diagram
+## Config Subentry Flow
+
+Every virtual device is a config subentry of type `bridge_device` below the HCU's config entry (`HcuBridgeDeviceSubentryFlow` in `config_flow.py`).
 
 ```mermaid
 flowchart TD
-    MENU_MAIN(["Options Menu\n(main)"]) -->|"ha_devices"| MENU
-
-    MENU["**HA Entity Bridge Menu**\n─────────────────────────────\nAlways shown:\n  • Add device\nOnly if devices exist:\n  • Edit device\n  • Remove device(s)"]
-
-    MENU -->|"ha_devices_add"| ADD_TYPE
-    MENU -->|"ha_devices_edit"| EDIT_SELECT
-    MENU -->|"ha_devices_remove"| REMOVE
-
-    ADD_TYPE["**Add, phase 1: select type**\nList of the 19 supported\ndevice types (Light, Switch,\nThermostat, Window Covering, …)"]
-    ADD_TYPE -->|Type selected| ADD_FORM
-
-    ADD_FORM["**Add, phase 2: configure**\n─────────────────────────────\nRequired: name + the type's\nrequired feature(s)\nOptional: the type's optional\nfeatures + Maintenance\n(low_bat, sabotage, unreach)"]
-    ADD_FORM -->|Submit| SAVE
-
-    EDIT_SELECT["**Edit, phase 1: select device**\nList of existing devices"]
-    EDIT_SELECT -->|Device selected| EDIT_FORM
-
-    EDIT_FORM["**Edit, phase 2: edit form**\nPre-populated with existing values\nFields limited to the device's\nstored (or inferred) type"]
-    EDIT_FORM -->|Submit| SAVE
-
-    REMOVE["**Remove Device(s)**\nMulti-select list of existing devices"]
-    REMOVE -->|Submit| SAVE
-
-    SAVE(["Save options\n→ HaEntityBridge reloaded"])
+    ADD(["Add virtual HCU device"]) --> USER
+    USER["**user**\nList of the 19 supported\ndevice types"] -->|Type selected| DEVICE
+    USER -->|"App User only"| ABORT(["Abort: plugin_user_required"])
+    DEVICE["**device**\nName, required and optional\nfeatures of the type,\nMaintenance section"] -->|Submit| CREATE(["Subentry created"])
+    GEAR(["Gear icon of the device"]) --> RECONF
+    RECONF["**reconfigure**\nSame form, pre-populated,\ntype cannot be changed"] -->|Submit| UPDATE(["Subentry updated"])
+    DELETE(["⋮ → Delete (Home Assistant)"]) --> REMOVED(["Subentry removed"])
+    CREATE & UPDATE & REMOVED --> RELOAD(["Update listener reloads the entry\n→ HaEntityBridge rebuilt"])
 ```
 
----
+| Subentry field | Content |
+|---|---|
+| `title` | Device name shown on the HCU |
+| `unique_id` | Stable device ID (UUID). The HCU knows the device as `ha.<unique_id>`, so it must never change |
+| `data.type` | Device type chosen in the `user` step |
+| `data.features` | Feature key → entity ID |
 
-## Step Details
+Each entity selector only offers the entity domains listed for its feature in `HA_FEATURE_DOMAINS` (`const.py`), see [Entity Domains](#entity-domains). The Maintenance section (`low_bat`, `sabotage`, `unreach`) is collapsed unless one of its entities is set.
 
-### Menu (`ha_devices`)
-
-| Condition | Available actions |
-|-----------|-------------------|
-| No devices configured | Add |
-| ≥ 1 device configured | Add · Edit · Remove |
-
-### Add Device (`ha_devices_add`), two phases
-
-**Phase 1**, device type selector: list of all 19 supported types (see [Supported Device Types and Features](#supported-device-types-and-features)). The choice determines which fields phase 2 shows.
-
-**Phase 2**, configuration form:
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `name` | Text | Display name shown on the HCU (required) |
-| Required feature field(s) | Entity selector | The type's required feature(s), e.g. `on_off` for `SWITCH`/`LIGHT` |
-| Optional feature fields | Entity selector | The type's optional features, plus Maintenance (`low_bat`, `sabotage`, `unreach`), always offered |
-
-Each entity selector only offers the entity domains listed for its feature in `HA_FEATURE_DOMAINS` (`const.py`), see [Entity Domains](#entity-domains).
-
-On submit: a new device dict `{id, name, type, features}` is appended to `CONF_HA_DEVICES` and options are saved. `type` is the value chosen in phase 1.
-
-### Edit Device (`ha_devices_edit`), two phases
-
-**Phase 1**, device selector: list of all configured devices (label = device name).
-
-**Phase 2**, edit form: identical to phase 2 of Add, pre-populated with the existing entity assignments and limited to the fields relevant for the device's type. The `id` and `type` are preserved unchanged. The type itself cannot be changed here. Remove and re-add the device to change its type.
-
-On submit: the device in `CONF_HA_DEVICES` is replaced in-place.
-
-### Remove Device(s) (`ha_devices_remove`)
-
-Multi-select list. Multiple devices can be deleted in one step.
-
-On submit: selected `id`s are filtered out of `CONF_HA_DEVICES`.
+`_bridge_devices()` in `__init__.py` turns the subentries into the `{id, name, type, features}` dicts that `HaEntityBridge` works with. Up to 2.10 these dicts were stored in `options["ha_devices"]`; the migration to config entry version 8 creates the subentries from them and keeps the IDs.
 
 ---
 
 ## Device Type Detection
 
-Since 2.2.0 the device type is chosen explicitly in the Add flow and persisted as `type` on the device dict. Several types (e.g. `EV_CHARGER` vs. `ENERGY_METER`, both just `power`/`energy`) share identical feature keys and can't be told apart from features alone.
+Since 2.2.0 the device type is chosen explicitly in the Add flow and persisted as `type` in the subentry data. Several types (e.g. `EV_CHARGER` vs. `ENERGY_METER`, both just `power`/`energy`) share identical feature keys and can't be told apart from features alone.
 
 `determine_ha_device_type()` in `const.py` still exists as a **fallback for devices saved before this field existed** (and is used opportunistically once, on first edit, after which the resolved type is persisted too). Its priority order:
 
@@ -147,8 +103,8 @@ Devices we include this way are reported back by the HCU in its regular device l
 
 Sent by the HCU when devices are included/excluded on its side.
 
-- **INCLUSION_EVENT**: the included devices that are configured are activated and answered with one unsolicited `STATUS_RESPONSE` that carries their current state (`handle_inclusion_event`, Connect API 6.4.11). For any `ha.*` ID in the event that is no longer configured (removed from `CONF_HA_DEVICES` but still present on the HCU), a non-fixable repair issue (`ha_entity_excluded`) is created. It points at removing the device via the Homematic IP app, or re-adding it if the removal was unintentional (`handle_stale_inclusion_devices`).
-- **EXCLUSION_EVENT**: the bridge stops reporting the excluded devices (`handle_exclusion_event`, Connect API 6.4.8). No `STATUS_EVENT` is pushed for them and status responses leave them out until an `INCLUSION_EVENT` names them again. A pending `on_time` auto-off still runs, so the entity is not left on. A repair issue for the device is removed. To keep a device removed across Home Assistant restarts, also delete it under *Remove HA Entity Devices* in the integration options (otherwise the next startup offers it in `DISCOVER_RESPONSE` again).
+- **INCLUSION_EVENT**: the included devices that are configured are activated and answered with one unsolicited `STATUS_RESPONSE` that carries their current state (`handle_inclusion_event`, Connect API 6.4.11). For any `ha.*` ID in the event that is no longer configured (its subentry was deleted but it is still present on the HCU), a non-fixable repair issue (`ha_entity_excluded`) is created. It points at removing the device via the Homematic IP app, or re-adding it if the removal was unintentional (`handle_stale_inclusion_devices`).
+- **EXCLUSION_EVENT**: the bridge stops reporting the excluded devices (`handle_exclusion_event`, Connect API 6.4.8). No `STATUS_EVENT` is pushed for them and status responses leave them out until an `INCLUSION_EVENT` names them again. A pending `on_time` auto-off still runs, so the entity is not left on. A repair issue for the device is removed. To keep a device removed across Home Assistant restarts, also delete its subentry (otherwise the next startup offers it in `DISCOVER_RESPONSE` again).
 
 ### STATUS_REQUEST → STATUS_RESPONSE / STATUS_EVENT
 

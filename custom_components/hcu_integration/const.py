@@ -57,7 +57,7 @@ PLUGIN_FRIENDLY_NAME = {
     "de": "Home Assistant Integration",
     "en": "Home Assistant Integration",
 }
-PLUGIN_VERSION = "2.10.1"
+PLUGIN_VERSION = "2.11.0"
 PLUGIN_DOCUMENTATION_URL = "https://github.com/Ediminator/homematicip-hcu"
 PLUGIN_ISSUE_TRACKER_URL = "https://github.com/Ediminator/homematicip-hcu/issues"
 
@@ -134,7 +134,14 @@ CONF_DISABLED_OEMS = "disabled_oems"
 CONF_DISABLED_GROUPS = "disabled_groups"
 CONF_AUTO_RELOAD_ON_DEVICE_CHANGE = "auto_reload_on_device_change"
 CONF_HA_ENTITIES = "ha_entities"  # legacy — superseded by CONF_HA_DEVICES
-CONF_HA_DEVICES = "ha_devices"
+CONF_HA_DEVICES = "ha_devices"  # legacy — superseded by bridge device subentries
+
+# Config subentry type of a virtual HCU device (HA Entity Bridge). The subentry
+# title is the device name, its unique_id the stable bridge device ID, and its
+# data holds CONF_BRIDGE_DEVICE_TYPE and CONF_BRIDGE_FEATURES.
+SUBENTRY_TYPE_BRIDGE_DEVICE = "bridge_device"
+CONF_BRIDGE_DEVICE_TYPE = "type"
+CONF_BRIDGE_FEATURES = "features"
 
 # HCU device ID prefix for devices contributed by the HA Entity Bridge itself
 # (see ha_entity_bridge.py). Once included, the HCU reports these back in its
@@ -150,7 +157,7 @@ CONTROL_ERROR_UNKNOWN_DEVICE = "UNKNOWN_DEVICE"
 CONTROL_ERROR_FEATURE_NOT_SUPPORTED = "FEATURE_NOT_SUPPORTED"
 CONTROL_ERROR_FAILED = "CONTROL_REQUEST_FAILED"
 
-# Feature type keys used in ha_devices[].features
+# Feature type keys used in CONF_BRIDGE_FEATURES
 HA_FEATURE_ON_OFF = "on_off"
 HA_FEATURE_BRIGHTNESS = "brightness"
 HA_FEATURE_COLOR_TEMP = "color_temp"
@@ -405,7 +412,7 @@ LEGACY_FEATURE_FALLBACK: dict[str, tuple[str, ...]] = {
 
 
 def determine_ha_device_type(features: dict[str, str]) -> str:
-    """Best-effort inference of the HCU device type from a ha_devices[].features
+    """Best-effort inference of the HCU device type from its CONF_BRIDGE_FEATURES
     mapping. Used as a fallback for devices saved before the explicit "type"
     field was introduced; new devices persist the type chosen in the UI instead,
     since several types (e.g. EV_CHARGER vs. ENERGY_METER) share the same

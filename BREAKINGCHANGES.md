@@ -7,7 +7,7 @@
 
 ---
 
-## 2.10.1 - 2026-12-30
+## 2.11.0 - 2026-12-30
 
 *Applies only to energy sensor interfaces such as the **HmIP-ESI-IND** and **HmIP-ESI**; the HmIP-WSM watering actuator is not affected:*
 
@@ -15,6 +15,11 @@
   - Remove template sensors or helpers that multiply the volume by 1000, otherwise the result is 1000 times too high. Check automations that use thresholds on these sensors.
   - Long-term statistics recorded since `2.1.0` are too small by a factor of 1000 (volume). The correction can appear as a one-time jump in the statistics and the Energy dashboard; adjust it under **Developer tools > Statistics** if needed.
 - **Surplus water entities removed (#585):** *Water Volume* and *Water Flow* disappear from interfaces that do not support them (for example gas meters), and *Reset Water Volume* disappears from all energy sensor interfaces. Remove them from dashboards and automations.
+
+*Applies only to users of the opt-in Alpha **HA Entity Bridge** feature:*
+
+- **Virtual HCU devices moved out of the options (#584):** add, edit and delete them directly on the integration page instead of under *Configure → Home Assistant Entities → HCU*. Existing devices are moved automatically and keep their IDs, so they do not need to be added to the HCU again. Several devices can no longer be removed in one step.
+- **Create a backup before updating:** older versions cannot read the moved devices. After a downgrade to 2.10 or earlier the bridge has no devices until you update again or restore the backup.
 
 ## 2.9.0 - 2026-12-04
 

@@ -62,7 +62,7 @@ def _make_entry(
     entry = MockConfigEntry(
         domain=DOMAIN,
         title="Living Room HCU",
-        version=7,
+        version=8,
         data=data,
         options={"comfort_temperature": 21.5},
         unique_id=unique_id,

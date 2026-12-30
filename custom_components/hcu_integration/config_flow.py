@@ -2,6 +2,7 @@
 """Config flow for the Homematic IP Local (HCU) integration."""
 
 import asyncio
+from collections.abc import Mapping
 from datetime import datetime, timedelta
 import ipaddress
 import logging
@@ -16,11 +17,14 @@ from homeassistant.config_entries import (
     ConfigEntryState,
     ConfigFlow,
     ConfigFlowResult,
+    ConfigSubentryFlow,
     OptionsFlow,
+    SubentryFlowResult,
     UnknownEntry,
 )
 from homeassistant.const import ATTR_TEMPERATURE, CONF_HOST
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.data_entry_flow import section
 from homeassistant.helpers import (
     aiohttp_client,
     device_registry as dr,
@@ -67,12 +71,13 @@ from .const import (
     CONF_APP_TOKEN,
     CONF_AUTH_TYPE,
     CONF_AUTO_RELOAD_ON_DEVICE_CHANGE,
+    CONF_BRIDGE_DEVICE_TYPE,
+    CONF_BRIDGE_FEATURES,
     CONF_COMFORT_TEMPERATURE,
     CONF_DEV,
     CONF_DISABLE_UNCONFIGURED_CHANNELS,
     CONF_DISABLED_GROUPS,
     CONF_DISABLED_OEMS,
-    CONF_HA_DEVICES,
     CONF_HCU_SGTIN,
     CONF_PLUGIN_CLIENT_ID,
     CONF_PLUGIN_TOKEN,
@@ -96,6 +101,7 @@ from .const import (
     MANUFACTURER_EQ3,
     MANUFACTURER_HUE,
     PLUGIN_ID,
+    SUBENTRY_TYPE_BRIDGE_DEVICE,
     SUPPORTED_GROUP_TYPES,
     WEBSOCKET_CONNECT_TIMEOUT,
     determine_ha_device_type,
@@ -170,7 +176,7 @@ def get_groups(client: "HcuApiClient | None") -> set[str]:
 class HcuConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for the Homematic IP HCU Integration."""
 
-    VERSION = 7
+    VERSION = 8
     reauth_entry: ConfigEntry | None = None
 
     def __init__(self) -> None:
@@ -203,6 +209,14 @@ class HcuConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> "HcuOptionsFlowHandler":
         """Get the options flow for this handler."""
         return HcuOptionsFlowHandler()
+
+    @classmethod
+    @callback
+    def async_get_supported_subentry_types(
+        cls, config_entry: ConfigEntry
+    ) -> dict[str, type[ConfigSubentryFlow]]:
+        """Return the subentry types: one per virtual HCU device."""
+        return {SUBENTRY_TYPE_BRIDGE_DEVICE: HcuBridgeDeviceSubentryFlow}
 
     async def async_step_zeroconf(
         self, discovery_info: ZeroconfServiceInfo
@@ -1697,7 +1711,6 @@ class HcuOptionsFlowHandler(OptionsFlow):
             "global_settings",
             "vacation",
             "alarm_code",
-            "ha_devices",
         ]
         if dev:
             menu_options.insert(2, "developer_settings")
@@ -1974,278 +1987,6 @@ class HcuOptionsFlowHandler(OptionsFlow):
             errors=errors,
         )
 
-    # --- HA Entity Bridge (ha_devices) ---
-
-    async def async_step_ha_devices(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        """Show HA device bridge management menu."""
-        ha_devices = self.config_entry.options.get(CONF_HA_DEVICES, [])
-        menu_options = ["ha_devices_add"]
-        if ha_devices:
-            menu_options += ["ha_devices_edit", "ha_devices_remove"]
-        return self.async_show_menu(step_id="ha_devices", menu_options=menu_options)
-
-    async def async_step_ha_devices_add(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        """Add a new HA entity device mapping (two-phase: select type then configure)."""
-        # Phase 1 result: user selected a device type
-        if user_input is not None and "device_type" in user_input:
-            self._adding_device_type: str | None = user_input["device_type"]
-            user_input = None  # re-enter to show the configuration form
-
-        device_type = getattr(self, "_adding_device_type", None)
-
-        if not device_type:
-            # Phase 1: ask which kind of device to add
-            return self.async_show_form(
-                step_id="ha_devices_add",
-                data_schema=vol.Schema(
-                    {
-                        vol.Required("device_type"): SelectSelector(
-                            SelectSelectorConfig(
-                                options=await self._device_type_options(),
-                                mode=SelectSelectorMode.LIST,
-                            )
-                        )
-                    }
-                ),
-            )
-
-        if user_input is not None:
-            # Phase 2 result: save the new device
-            ha_devices = list(self.config_entry.options.get(CONF_HA_DEVICES, []))
-            ha_devices.append(
-                self._extract_device_from_input(user_input, device_type=device_type)
-            )
-            self._adding_device_type = None
-            return self._save_ha_devices(ha_devices)
-
-        # Phase 2: show configuration form limited to the chosen type's features
-        spec = HA_DEVICE_TYPE_FEATURES[device_type]
-        return self.async_show_form(
-            step_id="ha_devices_add",
-            data_schema=self._device_form_schema(
-                required_keys=spec["required"], optional_keys=spec["optional"]
-            ),
-        )
-
-    async def _device_type_options(self) -> list[SelectOptionDict]:
-        """Build the translated {value, label} list for the device-type selector."""
-        lang = self.hass.config.language
-        translations_data = await translation.async_get_translations(
-            self.hass, lang, "options", {DOMAIN}
-        )
-        prefix = (
-            f"component.{DOMAIN}.options.step.ha_devices_add.data.device_type_option_"
-        )
-        return [
-            SelectOptionDict(
-                value=device_type,
-                label=translations_data.get(f"{prefix}{device_type}", device_type),
-            )
-            for device_type in HA_DEVICE_TYPE_FEATURES
-        ]
-
-    async def async_step_ha_devices_edit(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        """Edit an existing HA entity device mapping (two-phase: select then edit)."""
-        ha_devices = self.config_entry.options.get(CONF_HA_DEVICES, [])
-        if not ha_devices:
-            return await self.async_step_ha_devices()
-
-        # Phase 1 result: user selected a device from the dropdown
-        if user_input is not None and "device_id" in user_input:
-            self._editing_device_id: str | None = user_input["device_id"]
-            user_input = None  # re-enter to show edit form
-
-        editing_id = getattr(self, "_editing_device_id", None)
-
-        if not editing_id:
-            # Phase 1: show device selection
-            options: list[SelectOptionDict] = [
-                {"value": d["id"], "label": d.get("name", d["id"])} for d in ha_devices
-            ]
-            return self.async_show_form(
-                step_id="ha_devices_edit",
-                data_schema=vol.Schema(
-                    {
-                        vol.Required("device_id"): SelectSelector(
-                            SelectSelectorConfig(
-                                options=options, mode=SelectSelectorMode.LIST
-                            )
-                        )
-                    }
-                ),
-            )
-
-        device = next((d for d in ha_devices if d["id"] == editing_id), None)
-        if device is None:
-            # The selected device was removed meanwhile; show the selection again.
-            self._editing_device_id = None
-            return await self.async_step_ha_devices_edit()
-
-        # Devices saved before the explicit "type" field existed fall back to
-        # best-effort inference from their configured features.
-        device_type = device.get("type") or determine_ha_device_type(
-            device.get("features", {})
-        )
-        spec = HA_DEVICE_TYPE_FEATURES[device_type]
-
-        if user_input is not None:
-            # Phase 2 result: save updated device
-            updated = self._extract_device_from_input(
-                user_input, device_id=editing_id, device_type=device_type
-            )
-            new_devices = [updated if d["id"] == editing_id else d for d in ha_devices]
-            self._editing_device_id = None
-            return self._save_ha_devices(new_devices)
-
-        # Phase 2: show edit form pre-populated with existing values, limited
-        # to the features relevant for the device's type
-        return self.async_show_form(
-            step_id="ha_devices_edit",
-            data_schema=self._device_form_schema(
-                existing=device,
-                required_keys=spec["required"],
-                optional_keys=spec["optional"],
-            ),
-        )
-
-    async def async_step_ha_devices_remove(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        """Remove one or more HA entity device mappings."""
-        ha_devices = self.config_entry.options.get(CONF_HA_DEVICES, [])
-        if not ha_devices:
-            return await self.async_step_ha_devices()
-
-        if user_input is not None:
-            remove_ids = set(user_input.get("device_ids", []))
-            new_devices = [d for d in ha_devices if d["id"] not in remove_ids]
-            return self._save_ha_devices(new_devices)
-
-        options: list[SelectOptionDict] = [
-            {"value": d["id"], "label": d.get("name", d["id"])} for d in ha_devices
-        ]
-        return self.async_show_form(
-            step_id="ha_devices_remove",
-            data_schema=vol.Schema(
-                {
-                    vol.Required("device_ids"): SelectSelector(
-                        SelectSelectorConfig(
-                            options=options,
-                            mode=SelectSelectorMode.LIST,
-                            multiple=True,
-                        )
-                    )
-                }
-            ),
-        )
-
-    def _device_form_schema(
-        self,
-        existing: dict | None = None,
-        required_keys: list[str] | None = None,
-        optional_keys: list[str] | None = None,
-    ) -> vol.Schema:
-        """Build the voluptuous schema for the add/edit device form.
-
-        `required_keys`/`optional_keys` limit the shown entity selectors to
-        those relevant for the chosen/detected device type. Maintenance
-        (low_bat, sabotage, unreach) is always offered as optional. Entities
-        belonging to this HCU integration's own config entry are excluded
-        to avoid bridging a device back into itself.
-        """
-        features = (existing or {}).get("features", {})
-        exclude_entities = self._excluded_entity_ids()
-
-        def current_value(feature_key: str) -> str | None:
-            # Fall back to the legacy key(s) this one replaced (e.g.
-            # "contact_sensor" used to be "door" or "window") so a device
-            # saved under an old key still shows its entity here instead of
-            # appearing empty/unconfigured. First match wins.
-            if val := features.get(feature_key):
-                return val
-            for legacy_key in LEGACY_FEATURE_FALLBACK.get(feature_key, ()):
-                if val := features.get(legacy_key):
-                    return val
-            return None
-
-        schema_dict: dict = {
-            vol.Required(
-                "name", default=(existing or {}).get("name", "")
-            ): TextSelector(TextSelectorConfig(type=TextSelectorType.TEXT)),
-        }
-        for feature_key in required_keys or []:
-            current = current_value(feature_key)
-            req_key = (
-                vol.Required(feature_key, default=current)
-                if current
-                else vol.Required(feature_key)
-            )
-            schema_dict[req_key] = selector.EntitySelector(
-                selector.EntitySelectorConfig(
-                    domain=HA_FEATURE_DOMAINS[feature_key],
-                    exclude_entities=exclude_entities,
-                )
-            )
-        for feature_key in list(optional_keys or []) + list(
-            HA_MAINTENANCE_FEATURE_KEYS
-        ):
-            current = current_value(feature_key)
-            # Use "suggested_value" (pre-fills the form) rather than "default"
-            # for optional fields: a plain default is also applied on *validation*
-            # when the field is submitted empty, silently restoring the old value
-            # instead of letting the user actually clear/remove it.
-            opt_key = (
-                vol.Optional(feature_key, description={"suggested_value": current})
-                if current
-                else vol.Optional(feature_key)
-            )
-            schema_dict[opt_key] = selector.EntitySelector(
-                selector.EntitySelectorConfig(
-                    domain=HA_FEATURE_DOMAINS[feature_key],
-                    exclude_entities=exclude_entities,
-                )
-            )
-        return vol.Schema(schema_dict)
-
-    def _excluded_entity_ids(self) -> list[str]:
-        """Entity IDs belonging to this HCU integration's own config entry, to hide in the pickers."""
-        registry = er.async_get(self.hass)
-        return [
-            entry.entity_id
-            for entry in registry.entities.values()
-            if entry.config_entry_id == self.config_entry.entry_id
-        ]
-
-    def _extract_device_from_input(
-        self,
-        user_input: dict,
-        device_id: str | None = None,
-        device_type: str | None = None,
-    ) -> dict:
-        """Build a device dict from validated form input."""
-        features = {
-            key: val for key in HA_FEATURE_DOMAINS if (val := user_input.get(key))
-        }
-        return {
-            "id": device_id or str(uuid.uuid4()),
-            "name": user_input["name"],
-            "type": device_type,
-            "features": features,
-        }
-
-    def _save_ha_devices(self, ha_devices: list) -> ConfigFlowResult:
-        """Persist updated ha_devices list and close the options flow."""
-        return self.async_create_entry(
-            title="",
-            data={**self.config_entry.options, CONF_HA_DEVICES: ha_devices},
-        )
-
     async def _handle_device_removal(self, disabled_oems: list[str] | set[str]) -> None:
         """Remove devices from the registry for OEMs that have been disabled."""
         if not disabled_oems:
@@ -2401,3 +2142,193 @@ class HcuOptionsFlowHandler(OptionsFlow):
         return self.async_show_form(
             step_id="developer_settings", data_schema=vol.Schema(schema)
         )
+
+
+# Collapsible form section holding the optional maintenance entities.
+_MAINTENANCE_SECTION = "maintenance"
+
+
+class HcuBridgeDeviceSubentryFlow(ConfigSubentryFlow):
+    """Add or edit one virtual HCU device (HA Entity Bridge)."""
+
+    _device_type: str | None = None
+
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Select the type of the new device."""
+        # The bridge talks to the HCU as a plugin, so an App User cannot use it.
+        if self._get_entry().data.get(CONF_AUTH_TYPE) == AUTH_TYPE_APP:
+            return self.async_abort(reason="plugin_user_required")
+
+        if user_input is not None:
+            self._device_type = user_input["device_type"]
+            return await self.async_step_device()
+
+        return self.async_show_form(
+            step_id="user",
+            data_schema=vol.Schema(
+                {
+                    vol.Required("device_type"): SelectSelector(
+                        SelectSelectorConfig(
+                            options=await self._device_type_options(),
+                            mode=SelectSelectorMode.LIST,
+                        )
+                    )
+                }
+            ),
+        )
+
+    async def async_step_device(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Name the new device and map its entities."""
+        assert self._device_type is not None
+        if user_input is not None:
+            return self.async_create_entry(
+                title=user_input["name"],
+                data=self._data_from_input(user_input, self._device_type),
+                unique_id=str(uuid.uuid4()),
+            )
+        return self.async_show_form(
+            step_id="device", data_schema=self._device_form_schema(self._device_type)
+        )
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Edit the name and entities of an existing device."""
+        subentry = self._get_reconfigure_subentry()
+        features = subentry.data.get(CONF_BRIDGE_FEATURES, {})
+        # Devices saved before the explicit type existed fall back to
+        # best-effort inference from their configured features.
+        device_type = subentry.data.get(
+            CONF_BRIDGE_DEVICE_TYPE
+        ) or determine_ha_device_type(features)
+
+        if user_input is not None:
+            return self.async_update_and_abort(
+                self._get_entry(),
+                subentry,
+                title=user_input["name"],
+                data=self._data_from_input(user_input, device_type),
+            )
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=self._device_form_schema(device_type, subentry.title, features),
+        )
+
+    async def _device_type_options(self) -> list[SelectOptionDict]:
+        """Build the translated {value, label} list for the device-type selector."""
+        translations_data = await translation.async_get_translations(
+            self.hass, self.hass.config.language, "config_subentries", {DOMAIN}
+        )
+        prefix = (
+            f"component.{DOMAIN}.config_subentries.{SUBENTRY_TYPE_BRIDGE_DEVICE}"
+            ".step.user.data.device_type_option_"
+        )
+        return [
+            SelectOptionDict(
+                value=device_type,
+                label=translations_data.get(f"{prefix}{device_type}", device_type),
+            )
+            for device_type in HA_DEVICE_TYPE_FEATURES
+        ]
+
+    def _device_form_schema(
+        self,
+        device_type: str,
+        name: str = "",
+        features: Mapping[str, str] | None = None,
+    ) -> vol.Schema:
+        """Build the form for a device, limited to the features of its type.
+
+        The maintenance entities (low_bat, sabotage, unreach) are always
+        offered in a section that starts collapsed while none is set. Entities
+        of this HCU are excluded to avoid bridging a device back into itself.
+        """
+        features = features or {}
+        spec = HA_DEVICE_TYPE_FEATURES[device_type]
+        exclude_entities = self._excluded_entity_ids()
+
+        def current_value(feature_key: str) -> str | None:
+            # Fall back to the legacy key(s) this one replaced (e.g.
+            # "contact_sensor" used to be "door" or "window") so a device
+            # saved under an old key still shows its entity here instead of
+            # appearing empty/unconfigured. First match wins.
+            for key in (feature_key, *LEGACY_FEATURE_FALLBACK.get(feature_key, ())):
+                if val := features.get(key):
+                    return val
+            return None
+
+        def entity_selector(feature_key: str) -> selector.EntitySelector:
+            return selector.EntitySelector(
+                selector.EntitySelectorConfig(
+                    domain=HA_FEATURE_DOMAINS[feature_key],
+                    exclude_entities=exclude_entities,
+                )
+            )
+
+        def optional_marker(feature_key: str) -> vol.Optional:
+            # Use "suggested_value" (pre-fills the form) rather than "default"
+            # for optional fields: a plain default is also applied on *validation*
+            # when the field is submitted empty, silently restoring the old value
+            # instead of letting the user actually clear/remove it.
+            if current := current_value(feature_key):
+                return vol.Optional(
+                    feature_key, description={"suggested_value": current}
+                )
+            return vol.Optional(feature_key)
+
+        schema: dict[Any, Any] = {
+            vol.Required("name", default=name): TextSelector(
+                TextSelectorConfig(type=TextSelectorType.TEXT)
+            ),
+        }
+        for feature_key in spec["required"]:
+            current = current_value(feature_key)
+            marker = (
+                vol.Required(feature_key, default=current)
+                if current
+                else vol.Required(feature_key)
+            )
+            schema[marker] = entity_selector(feature_key)
+        for feature_key in spec["optional"]:
+            schema[optional_marker(feature_key)] = entity_selector(feature_key)
+
+        schema[vol.Optional(_MAINTENANCE_SECTION, default=dict)] = section(
+            vol.Schema(
+                {
+                    optional_marker(key): entity_selector(key)
+                    for key in HA_MAINTENANCE_FEATURE_KEYS
+                }
+            ),
+            {
+                "collapsed": not any(
+                    current_value(key) for key in HA_MAINTENANCE_FEATURE_KEYS
+                )
+            },
+        )
+        return vol.Schema(schema)
+
+    def _excluded_entity_ids(self) -> list[str]:
+        """Entity IDs of this HCU's own config entry, to hide in the pickers."""
+        return [
+            entity.entity_id
+            for entity in er.async_entries_for_config_entry(
+                er.async_get(self.hass), self._get_entry().entry_id
+            )
+        ]
+
+    @staticmethod
+    def _data_from_input(
+        user_input: dict[str, Any], device_type: str
+    ) -> dict[str, Any]:
+        """Build the subentry data from validated form input."""
+        values = {**user_input, **user_input.get(_MAINTENANCE_SECTION, {})}
+        return {
+            CONF_BRIDGE_DEVICE_TYPE: device_type,
+            CONF_BRIDGE_FEATURES: {
+                key: val for key in HA_FEATURE_DOMAINS if (val := values.get(key))
+            },
+        }

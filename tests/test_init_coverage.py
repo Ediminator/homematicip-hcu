@@ -32,7 +32,6 @@ from custom_components.hcu_integration.const import (
     CONF_DEVICE_PINS,
     CONF_DISABLE_UNCONFIGURED_CHANNELS,
     CONF_ENTITY_PREFIX,
-    CONF_HA_DEVICES,
     CONF_HCU_SGTIN,
     CONF_PLUGIN_CLIENT_ID,
     CONF_PLUGIN_TOKEN,
@@ -53,10 +52,10 @@ async def test_async_setup(hass: HomeAssistant):
         mock_reg.assert_called_once_with(hass)
 
 
-async def test_async_migrate_entry_version_greater_than_7(
+async def test_async_migrate_entry_version_greater_than_8(
     hass: HomeAssistant, caplog: pytest.LogCaptureFixture
 ):
-    """Test migrating a config entry with version > 7 downgrades to 7."""
+    """Test migrating a config entry with version > 8 downgrades to 8."""
     entry = MockConfigEntry(
         domain=DOMAIN,
         version=9,
@@ -69,15 +68,15 @@ async def test_async_migrate_entry_version_greater_than_7(
         res = await async_migrate_entry(hass, entry)
 
     assert res is True
-    assert entry.version == 7
+    assert entry.version == 8
     assert any(
-        "Config entry is from a newer version (9) — downgrading to v7" in r.message
+        "Config entry is from a newer version (9) — downgrading to v8" in r.message
         for r in caplog.records
     )
 
 
-async def test_async_migrate_entry_v1_to_v7(hass: HomeAssistant):
-    """Test migrating a v1 config entry all the way to v7."""
+async def test_async_migrate_entry_v1_to_v8(hass: HomeAssistant):
+    """Test migrating a v1 config entry all the way to v8."""
     entry = MockConfigEntry(
         domain=DOMAIN,
         version=1,
@@ -98,7 +97,7 @@ async def test_async_migrate_entry_v1_to_v7(hass: HomeAssistant):
 
     res = await async_migrate_entry(hass, entry)
     assert res is True
-    assert entry.version == 7
+    assert entry.version == 8
 
     data = entry.data
     # Removed keys
@@ -154,14 +153,11 @@ async def test_async_setup_entry_with_unique_plugin_id_and_event_entities(
     """Test setup entry instantiates client with custom plugin_id and registers event entities."""
     entry = MockConfigEntry(
         domain=DOMAIN,
-        version=7,
+        version=8,
         data={
             CONF_HOST: "192.168.1.10",
             CONF_AUTH_TYPE: AUTH_TYPE_PLUGIN,
             CONF_UNIQUE_PLUGIN_ID: "de.eq3.custom_plugin_id",
-        },
-        options={
-            CONF_HA_DEVICES: ["light.living_room"],
         },
     )
     entry.add_to_hass(hass)
@@ -234,7 +230,7 @@ async def test_async_unload_entry_stops_bridge_and_disconnects(hass: HomeAssista
     """Test async_unload_entry stops bridge and disconnects client."""
     entry = MockConfigEntry(
         domain=DOMAIN,
-        version=7,
+        version=8,
         data={CONF_HOST: "192.168.1.10"},
     )
     entry.add_to_hass(hass)
@@ -283,7 +279,7 @@ async def test_async_reload_entry_skips_when_only_pins_changed(hass: HomeAssista
     """Test async_reload_entry skips reload if only device PINs changed."""
     entry = MockConfigEntry(
         domain=DOMAIN,
-        version=7,
+        version=8,
         data={CONF_HOST: "192.168.1.10"},
         options={CONF_DEVICE_PINS: {"dev1": "1234"}},
     )
@@ -322,7 +318,7 @@ async def test_async_reload_entry_when_coordinator_is_none(hass: HomeAssistant):
     """Test async_reload_entry calls async_reload when coordinator is None."""
     entry = MockConfigEntry(
         domain=DOMAIN,
-        version=7,
+        version=8,
         data={CONF_HOST: "192.168.1.10"},
     )
     entry.add_to_hass(hass)

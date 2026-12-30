@@ -76,7 +76,7 @@ The integration raises repair notices in Home Assistant under **Settings → Sys
 - **Cause**: A virtual device created through the HA Entity Bridge still exists on the HCU, but the corresponding entity was removed from Home Assistant.
 - **Resolution**:
   1. If you no longer need the device, open the Homematic IP smartphone app and delete the virtual device.
-  2. If the entity was removed accidentally, re-add it under **Settings → Devices & services → Homematic IP Local (HCU) → Configure → Home Assistant Entities → HCU**.
+  2. If the entity was removed accidentally, re-add it under **Settings → Devices & services → Homematic IP Local (HCU) → Add virtual HCU device**.
 
 ### `Entity name prefix removed` (`entity_prefix_removed`)
 - **Cause**: Informational notice. Entity names no longer use legacy prefixes such as `"HCU "`.
