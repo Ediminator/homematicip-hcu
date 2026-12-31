@@ -2,7 +2,7 @@
 
 All notable changes to the Homematic IP Local (HCU) integration will be documented in this file.
 
-## 2.11.0 - 2026-12-30
+## 2.11.0 - 2027-01-01
 
 ### 🐛 Fixes
 
