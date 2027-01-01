@@ -265,9 +265,9 @@ Activates a system-wide absence mode across all heating groups.
 
 ---
 
-### Home Assistant Entities → HCU
+### Virtual HCU Devices
 
-Manages entities exposed to the HCU via the HA Entity Bridge.
+Devices of the HA Entity Bridge are not part of this menu. Each one is listed below its HCU on the integration page, see [HA Entity Bridge](#ha-entity-bridge-alpha).
 
 ---
 
@@ -310,11 +310,13 @@ The HA Entity Bridge exposes selected Home Assistant entities (such as Zigbee, W
 > **Alpha feature:** experimental and use-case dependent. Requires the **Plugin User** or **DualBridge** connection mode. Behavior and configuration may still change. Known issues are tracked in [#306](https://github.com/Ediminator/homematicip-hcu/issues/306).
 
 ### How to Configure
-1. Open **Settings → Devices & Services → Homematic IP Local (HCU) → Configure**.
-2. Select **Home Assistant Entities → HCU**. A menu opens where you can add, edit or remove bridged devices.
-3. Select **Add device** and pick a device type, for example **Climate / weather sensor**.
-4. Map the device type's fields to your Home Assistant entities. Required fields must be filled (for example the on/off field for lights and switches, or the set-point temperature for thermostats). For the **Climate / weather sensor** type all fields are optional; add the ones your device has.
+1. Open **Settings → Devices & Services → Homematic IP Local (HCU)**.
+2. Select **Add virtual HCU device**, either at the top of the page or in the ⋮ menu of the HCU. With several HCUs, choose the target HCU.
+3. Pick a device type, for example **Climate / weather sensor**.
+4. Enter a name and map the device type's fields to your Home Assistant entities. Required fields must be filled (for example the on/off field for lights and switches, or the set-point temperature for thermostats). For the **Climate / weather sensor** type all fields are optional; add the ones your device has.
 5. Save. The device appears on the HCU and can be used in Homematic IP automations like a native device.
+
+Each virtual device is listed with its name below the HCU. Use its gear icon to change the name and entities, or its ⋮ menu to delete it. A device that was already added to the HCU stays in the Homematic IP app until you delete it there too.
 
 **Example:** bringing an Ecowitt GW1100A weather station into the Homematic IP app with the device type **Climate / weather sensor**:
 

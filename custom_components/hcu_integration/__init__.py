@@ -4,8 +4,10 @@
 from __future__ import annotations
 
 import logging
+from types import MappingProxyType
+from typing import Any
 
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import ConfigEntry, ConfigSubentry
 from homeassistant.const import CONF_HOST, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
@@ -29,6 +31,8 @@ from .const import (
     CONF_APP_TOKEN,
     CONF_AUTH_PORT,
     CONF_AUTH_TYPE,
+    CONF_BRIDGE_DEVICE_TYPE,
+    CONF_BRIDGE_FEATURES,
     CONF_DEV,
     CONF_DEVICE_PINS,
     CONF_DISABLE_UNCONFIGURED_CHANNELS,
@@ -47,6 +51,7 @@ from .const import (
     DOMAIN,
     PLATFORMS,
     PLUGIN_ID,
+    SUBENTRY_TYPE_BRIDGE_DEVICE,
 )
 from .coordinator import HcuConfigEntry, HcuCoordinator
 from .discovery import async_discover_entities
@@ -79,13 +84,13 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Migrate config entry to latest version."""
     _LOGGER.info("Migrating HCU config entry from version %d", entry.version)
 
-    if entry.version > 7:
+    if entry.version > 8:
         _LOGGER.warning(
-            "Config entry is from a newer version (%d) — downgrading to v7. "
+            "Config entry is from a newer version (%d) — downgrading to v8. "
             "Some settings from the newer version may be lost.",
             entry.version,
         )
-        hass.config_entries.async_update_entry(entry, version=7)
+        hass.config_entries.async_update_entry(entry, version=8)
         return True
 
     new_data = dict(entry.data)
@@ -132,11 +137,54 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             translation_placeholders={"prefix": str(prefix)},
         )
 
+    # v7 → v8: every virtual HCU device (HA Entity Bridge) is its own subentry
+    _migrate_bridge_devices(hass, entry, new_options.pop(CONF_HA_DEVICES, []))
+
     hass.config_entries.async_update_entry(
-        entry, data=new_data, options=new_options, version=7
+        entry, data=new_data, options=new_options, version=8
     )
-    _LOGGER.info("Migrated HCU config entry to v7")
+    _LOGGER.info("Migrated HCU config entry to v8")
     return True
+
+
+def _migrate_bridge_devices(
+    hass: HomeAssistant, entry: ConfigEntry, devices: list[Any]
+) -> None:
+    """Create a subentry for each bridge device stored in the options.
+
+    The device ID becomes the subentry unique_id. The HCU knows the device by
+    this ID, so devices already included there keep working without re-pairing.
+    """
+    known_ids = {subentry.unique_id for subentry in entry.subentries.values()}
+    for device in devices:
+        if not isinstance(device, dict) or not device.get("id"):
+            _LOGGER.warning("Skipping invalid HA Entity Bridge device: %s", device)
+            continue
+        device_id = str(device["id"])
+        if device_id in known_ids:
+            continue
+        known_ids.add(device_id)
+        data = {CONF_BRIDGE_FEATURES: dict(device.get("features") or {})}
+        if device_type := device.get("type"):
+            data[CONF_BRIDGE_DEVICE_TYPE] = device_type
+        hass.config_entries.async_add_subentry(
+            entry,
+            ConfigSubentry(
+                data=MappingProxyType(data),
+                subentry_type=SUBENTRY_TYPE_BRIDGE_DEVICE,
+                title=device.get("name") or device_id,
+                unique_id=device_id,
+            ),
+        )
+
+
+def _bridge_devices(entry: ConfigEntry) -> list[dict[str, Any]]:
+    """Return the virtual HCU devices of an entry in the format of the bridge."""
+    return [
+        {**subentry.data, "id": subentry.unique_id, "name": subentry.title}
+        for subentry in entry.subentries.values()
+        if subentry.subentry_type == SUBENTRY_TYPE_BRIDGE_DEVICE
+    ]
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: HcuConfigEntry) -> bool:
@@ -161,8 +209,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: HcuConfigEntry) -> bool:
         plugin_id=plugin_id,
     )
 
-    ha_devices = entry.options.get(CONF_HA_DEVICES, [])
-    bridge = HaEntityBridge(hass, ha_devices, client._send_message, client.plugin_id)
+    bridge = HaEntityBridge(
+        hass, _bridge_devices(entry), client._send_message, client.plugin_id
+    )
     client.set_ha_entity_bridge(bridge)
 
     coordinator = HcuCoordinator(hass, client, entry)

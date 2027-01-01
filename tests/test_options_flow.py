@@ -9,7 +9,7 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import ATTR_TEMPERATURE, CONF_HOST
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import device_registry as dr
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -30,7 +30,6 @@ from custom_components.hcu_integration.const import (
     CONF_DISABLE_UNCONFIGURED_CHANNELS,
     CONF_DISABLED_GROUPS,
     CONF_DISABLED_OEMS,
-    CONF_HA_DEVICES,
     CONF_PLUGIN_TOKEN,
     DOMAIN,
     HUE_MODEL_TOKEN,
@@ -73,7 +72,6 @@ async def test_options_flow_init_menu_non_dev(hass: HomeAssistant) -> None:
         "global_settings",
         "vacation",
         "alarm_code",
-        "ha_devices",
     ]
 
 
@@ -96,7 +94,6 @@ async def test_options_flow_init_menu_dev_mode(hass: HomeAssistant) -> None:
         "developer_settings",
         "vacation",
         "alarm_code",
-        "ha_devices",
     ]
 
 
@@ -552,250 +549,6 @@ async def test_options_flow_vacation_errors(hass: HomeAssistant) -> None:
         res_init5["flow_id"], user_input=user_input
     )
     assert res5["errors"] == {"base": "unknown"}
-
-
-# ---------------------------------------------------------------------------
-# HA Devices Step (Bridge Management)
-# ---------------------------------------------------------------------------
-
-
-async def test_options_flow_ha_devices_menu(hass: HomeAssistant) -> None:
-    """ha_devices menu options when devices list is empty vs populated."""
-    # Empty devices
-    entry1 = MockConfigEntry(
-        domain=DOMAIN, options={CONF_HA_DEVICES: []}, unique_id="hcu-1"
-    )
-    entry1.add_to_hass(hass)
-    res_init1 = await hass.config_entries.options.async_init(entry1.entry_id)
-    res1 = await hass.config_entries.options.async_configure(
-        res_init1["flow_id"], user_input={"next_step_id": "ha_devices"}
-    )
-    assert res1["menu_options"] == ["ha_devices_add"]
-
-    # Populated devices
-    entry2 = MockConfigEntry(
-        domain=DOMAIN,
-        options={CONF_HA_DEVICES: [{"id": "d1", "name": "Lamp"}]},
-        unique_id="hcu-2",
-    )
-    entry2.add_to_hass(hass)
-    res_init2 = await hass.config_entries.options.async_init(entry2.entry_id)
-    res2 = await hass.config_entries.options.async_configure(
-        res_init2["flow_id"], user_input={"next_step_id": "ha_devices"}
-    )
-    assert res2["menu_options"] == [
-        "ha_devices_add",
-        "ha_devices_edit",
-        "ha_devices_remove",
-    ]
-
-
-async def test_options_flow_ha_devices_add(hass: HomeAssistant) -> None:
-    """Adding a new HA device mapping through two phases."""
-    entry = MockConfigEntry(
-        domain=DOMAIN, options={CONF_HA_DEVICES: []}, unique_id="hcu-1"
-    )
-    entry.add_to_hass(hass)
-
-    res_init = await hass.config_entries.options.async_init(entry.entry_id)
-    await hass.config_entries.options.async_configure(
-        res_init["flow_id"], user_input={"next_step_id": "ha_devices"}
-    )
-
-    # Phase 1: select device_type
-    res_phase1 = await hass.config_entries.options.async_configure(
-        res_init["flow_id"], user_input={"next_step_id": "ha_devices_add"}
-    )
-    assert res_phase1["type"] is FlowResultType.FORM
-    assert "device_type" in res_phase1["data_schema"].schema
-
-    # Submit Phase 1 with device_type='SWITCH' -> shows Phase 2 form
-    res_phase2 = await hass.config_entries.options.async_configure(
-        res_init["flow_id"], user_input={"device_type": "SWITCH"}
-    )
-    assert res_phase2["type"] is FlowResultType.FORM
-    assert "name" in res_phase2["data_schema"].schema
-    assert "on_off" in res_phase2["data_schema"].schema
-
-    # Submit Phase 2 -> saves new device
-    device_input = {
-        "name": "Living Room Socket",
-        "on_off": "switch.living_room",
-    }
-    res_saved = await hass.config_entries.options.async_configure(
-        res_init["flow_id"], user_input=device_input
-    )
-    assert res_saved["type"] is FlowResultType.CREATE_ENTRY
-    saved_devices = res_saved["data"][CONF_HA_DEVICES]
-    assert len(saved_devices) == 1
-    assert saved_devices[0]["name"] == "Living Room Socket"
-    assert saved_devices[0]["type"] == "SWITCH"
-    assert saved_devices[0]["features"] == {"on_off": "switch.living_room"}
-
-
-async def test_options_flow_ha_devices_edit(hass: HomeAssistant) -> None:
-    """Editing an existing HA device mapping."""
-    # When no devices, direct call redirects
-    entry_empty = MockConfigEntry(
-        domain=DOMAIN, options={CONF_HA_DEVICES: []}, unique_id="hcu-1"
-    )
-    entry_empty.add_to_hass(hass)
-    flow_empty = HcuOptionsFlowHandler()
-    flow_empty.hass = hass
-    flow_empty.handler = entry_empty.entry_id
-    res_redirect = await flow_empty.async_step_ha_devices_edit()
-    assert res_redirect["step_id"] == "ha_devices"
-
-    # Populated devices: Phase 1 selects device
-    device1 = {
-        "id": "dev-1",
-        "name": "Old Switch",
-        "type": "SWITCH",
-        "features": {"on_off": "switch.old"},
-    }
-    device_legacy = {
-        "id": "dev-2",
-        "name": "Door Sensor",
-        # type missing, inferred from features (contact_sensor from door)
-        "features": {"door": "binary_sensor.front_door"},
-    }
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        options={CONF_HA_DEVICES: [device1, device_legacy]},
-        unique_id="hcu-2",
-    )
-    entry.add_to_hass(hass)
-
-    res_init = await hass.config_entries.options.async_init(entry.entry_id)
-    await hass.config_entries.options.async_configure(
-        res_init["flow_id"], user_input={"next_step_id": "ha_devices"}
-    )
-    res_select = await hass.config_entries.options.async_configure(
-        res_init["flow_id"], user_input={"next_step_id": "ha_devices_edit"}
-    )
-    assert res_select["type"] is FlowResultType.FORM
-    assert "device_id" in res_select["data_schema"].schema
-
-    # Pick device1 -> shows edit form
-    res_edit = await hass.config_entries.options.async_configure(
-        res_init["flow_id"], user_input={"device_id": "dev-1"}
-    )
-    assert res_edit["type"] is FlowResultType.FORM
-
-    # Submit updated values
-    res_saved = await hass.config_entries.options.async_configure(
-        res_init["flow_id"],
-        user_input={"name": "Updated Switch", "on_off": "switch.new"},
-    )
-    assert res_saved["type"] is FlowResultType.CREATE_ENTRY
-    saved_devices = res_saved["data"][CONF_HA_DEVICES]
-    assert len(saved_devices) == 2
-    assert saved_devices[0]["id"] == "dev-1"
-    assert saved_devices[0]["name"] == "Updated Switch"
-    assert saved_devices[0]["features"] == {"on_off": "switch.new"}
-    assert saved_devices[1] == device_legacy
-
-    # Edit device_legacy with fallback inferred type and legacy feature key
-    entry3 = MockConfigEntry(
-        domain=DOMAIN,
-        options={CONF_HA_DEVICES: [device_legacy]},
-        unique_id="hcu-3",
-    )
-    entry3.add_to_hass(hass)
-    res_init3 = await hass.config_entries.options.async_init(entry3.entry_id)
-    await hass.config_entries.options.async_configure(
-        res_init3["flow_id"], user_input={"next_step_id": "ha_devices"}
-    )
-    await hass.config_entries.options.async_configure(
-        res_init3["flow_id"], user_input={"next_step_id": "ha_devices_edit"}
-    )
-    res_legacy_edit = await hass.config_entries.options.async_configure(
-        res_init3["flow_id"], user_input={"device_id": "dev-2"}
-    )
-    assert res_legacy_edit["type"] is FlowResultType.FORM
-
-    # Test editing_id gone meanwhile (shows selection again)
-    flow3 = hass.config_entries.options._progress[res_init3["flow_id"]]
-    flow3._editing_device_id = "non-existent-device-id"
-    res_reselect = await flow3.async_step_ha_devices_edit()
-    assert res_reselect["step_id"] == "ha_devices_edit"
-    assert "device_id" in res_reselect["data_schema"].schema
-
-
-async def test_options_flow_ha_devices_remove(hass: HomeAssistant) -> None:
-    """Removing devices from ha_devices."""
-    # Direct call redirects when empty
-    entry_empty = MockConfigEntry(
-        domain=DOMAIN, options={CONF_HA_DEVICES: []}, unique_id="hcu-1"
-    )
-    entry_empty.add_to_hass(hass)
-    flow_empty = HcuOptionsFlowHandler()
-    flow_empty.hass = hass
-    flow_empty.handler = entry_empty.entry_id
-    assert (await flow_empty.async_step_ha_devices_remove())["step_id"] == "ha_devices"
-
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        options={
-            CONF_HA_DEVICES: [
-                {"id": "dev-1", "name": "Device 1"},
-                {"id": "dev-2", "name": "Device 2"},
-            ]
-        },
-        unique_id="hcu-2",
-    )
-    entry.add_to_hass(hass)
-
-    res_init = await hass.config_entries.options.async_init(entry.entry_id)
-    await hass.config_entries.options.async_configure(
-        res_init["flow_id"], user_input={"next_step_id": "ha_devices"}
-    )
-    res_form = await hass.config_entries.options.async_configure(
-        res_init["flow_id"], user_input={"next_step_id": "ha_devices_remove"}
-    )
-    assert res_form["type"] is FlowResultType.FORM
-    assert "device_ids" in res_form["data_schema"].schema
-
-    # Submit remove dev-1
-    res_saved = await hass.config_entries.options.async_configure(
-        res_init["flow_id"], user_input={"device_ids": ["dev-1"]}
-    )
-    assert res_saved["type"] is FlowResultType.CREATE_ENTRY
-    saved_devices = res_saved["data"][CONF_HA_DEVICES]
-    assert len(saved_devices) == 1
-    assert saved_devices[0]["id"] == "dev-2"
-
-
-# ---------------------------------------------------------------------------
-# Entity Exclusion in Form Schema
-# ---------------------------------------------------------------------------
-
-
-async def test_options_flow_excluded_entity_ids(hass: HomeAssistant) -> None:
-    """Entities belonging to this entry are excluded in device picker."""
-    entry = MockConfigEntry(domain=DOMAIN, unique_id="hcu-1")
-    entry.add_to_hass(hass)
-
-    reg = er.async_get(hass)
-    entity_entry1 = reg.async_get_or_create(
-        domain="switch",
-        platform=DOMAIN,
-        unique_id="switch-1",
-        config_entry=entry,
-    )
-    entity_entry2 = reg.async_get_or_create(
-        domain="switch",
-        platform="other_domain",
-        unique_id="switch-2",
-    )
-
-    flow = HcuOptionsFlowHandler()
-    flow.hass = hass
-    flow.handler = entry.entry_id
-
-    excluded = flow._excluded_entity_ids()
-    assert set(excluded) == {entity_entry1.entity_id}
-    assert entity_entry2.entity_id not in excluded
 
 
 # ---------------------------------------------------------------------------

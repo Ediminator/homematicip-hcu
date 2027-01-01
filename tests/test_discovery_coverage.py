@@ -1127,6 +1127,110 @@ def test_feature_energy_counter_and_water_volume_reset_buttons(
     assert len(n_entities[Platform.BUTTON]) == 0
 
 
+@pytest.mark.parametrize(
+    ("channel", "expected_units", "expected_reset"),
+    [
+        pytest.param(
+            {
+                "functionalChannelType": "ENERGY_SENSORS_INTERFACE_INDUCTIVE_CHANNEL",
+                "channelRole": "WATER_SENSOR",
+                "supportedOptionalFeatures": {
+                    "IOptionalFeatureWaterVolume": True,
+                    "IOptionalFeatureWaterFlow": True,
+                },
+                "currentGasFlow": 0.0,
+                "gasVolume": None,
+                "waterFlow": 0.588,
+                "waterVolume": 354.26,
+            },
+            {"waterVolume": "m³", "waterFlow": "m³/h"},
+            False,
+            id="water-meter",
+        ),
+        pytest.param(
+            {
+                "functionalChannelType": "ENERGY_SENSORS_INTERFACE_CHANNEL",
+                "channelRole": "ENERGY_SENSOR",
+                "supportedOptionalFeatures": {
+                    "IOptionalFeatureCurrentGasFlow": True,
+                    "IOptionalFeatureGasVolume": True,
+                },
+                "currentGasFlow": 0.11,
+                "gasVolume": 19029.76,
+                "waterFlow": 0.11,
+                "waterVolume": None,
+            },
+            {"gasVolume": "m³", "currentGasFlow": "m³/h"},
+            False,
+            id="gas-meter",
+        ),
+        pytest.param(
+            {
+                "functionalChannelType": "WATERING_ACTUATOR_CHANNEL",
+                "channelRole": "WATERING_ACTUATOR",
+                "supportedOptionalFeatures": {
+                    "IFeatureWateringGroupActuatorChannel": True,
+                },
+                "waterFlow": 9.8,
+                "waterVolume": 120.0,
+                "waterVolumeSinceOpen": 5.0,
+            },
+            {"waterVolume": "L", "waterFlow": "L/min", "waterVolumeSinceOpen": "L"},
+            True,
+            id="watering-actuator",
+        ),
+    ],
+)
+def test_water_units_and_entities_per_channel_type(
+    mock_config_entry: MockConfigEntry,
+    mock_hcu_client: MagicMock,
+    mock_coordinator: MagicMock,
+    channel: dict,
+    expected_units: dict[str, str],
+    expected_reset: bool,
+) -> None:
+    """The HCU uses the same water fields with different units per channel type (#585)."""
+    device_data = {
+        "id": "dev-water",
+        "label": "Meter",
+        "functionalChannels": {"1": {"index": 1, "groups": ["g1"], **channel}},
+    }
+    mock_hcu_client.get_device_by_address.return_value = device_data
+    entities, valid_unique_ids = _discover_entities_for_device(
+        device_data, mock_config_entry, mock_coordinator, mock_hcu_client
+    )
+
+    sensors = {
+        e._feature: e
+        for e in entities[Platform.SENSOR]
+        if getattr(e, "_feature", None)
+        in {
+            "waterVolume",
+            "waterFlow",
+            "waterVolumeSinceOpen",
+            "gasVolume",
+            "currentGasFlow",
+        }
+    }
+    units = {f: e.native_unit_of_measurement for f, e in sensors.items()}
+    assert units == expected_units
+    for feature, entity in sensors.items():
+        assert entity.native_value == channel[feature]
+    if "waterFlow" in sensors:
+        assert sensors["waterFlow"].device_class == "volume_flow_rate"
+
+    resets = [
+        e for e in entities[Platform.BUTTON] if isinstance(e, HcuResetWaterVolume)
+    ]
+    assert len(resets) == int(expected_reset)
+    # IDs missing here are removed from the entity registry on the next start.
+    assert ("dev-water_1_reset_water_volume" in valid_unique_ids) is expected_reset
+    for feature in ("waterVolume", "waterFlow"):
+        assert (f"dev-water_1_{feature}" in valid_unique_ids) is (
+            feature in expected_units
+        )
+
+
 def test_feature_config_companion_creation_and_error(
     mock_config_entry: MockConfigEntry,
     mock_hcu_client: MagicMock,

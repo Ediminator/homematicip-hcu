@@ -359,6 +359,8 @@ The integration provides energy monitoring entities compatible with the Home Ass
 | `powerProduction` | `sensor` | `power` | `measurement` | Current electrical generation in watts (W). |
 | `gasVolume` | `sensor` | `gas` | `total_increasing` | Gas volume in cubic meters (m³). |
 | `currentGasFlow` | `sensor` | None | `measurement` | Gas flow rate in cubic meters per hour (m³/h). |
+| `waterVolume` | `sensor` | `water` | `total_increasing` | Water meter reading in cubic meters (m³), only on energy sensor interfaces used as a water meter (such as HmIP-ESI-IND). |
+| `waterFlow` | `sensor` | `volume_flow_rate` | `measurement` | Water flow rate in cubic meters per hour (m³/h), only on energy sensor interfaces used as a water meter. |
 | Reset Energy Counter | `button` | None | None | Resets the device energy consumption counter. |
 
 ### Hardware examples

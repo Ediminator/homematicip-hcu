@@ -393,6 +393,7 @@ async def test_diagnostics_redacts_sensitive_identifiers_and_device_pins(
 ) -> None:
     """Verify diagnostics redacts SGTIN, client IDs, zeroconf_name, and device_pins."""
     config_entry = SimpleNamespace(
+        subentries={},
         entry_id="entry-1",
         title="Homematic IP HCU",
         data={
@@ -466,7 +467,7 @@ async def test_diagnostics_pseudonymizes_device_sgtins_everywhere(
     sgtin_a = "3014F711A0000000000000AA"
     sgtin_b = "3014F711A0000000000000BB"
     config_entry = SimpleNamespace(
-        entry_id="entry-1", title="Homematic IP HCU", data={}, options={}
+        subentries={}, entry_id="entry-1", title="Homematic IP HCU", data={}, options={}
     )
     client = MagicMock()
     client.state = {
@@ -551,7 +552,7 @@ async def test_diagnostics_include_functional_homes_only(
 ) -> None:
     """Alarm flags from the home object are visible; location data is not."""
     config_entry = SimpleNamespace(
-        entry_id="entry-1", title="Homematic IP HCU", data={}, options={}
+        subentries={}, entry_id="entry-1", title="Homematic IP HCU", data={}, options={}
     )
     client = MagicMock()
     client.state = {
@@ -603,7 +604,7 @@ async def test_diagnostics_include_functional_homes_only(
 @pytest.mark.asyncio
 async def test_diagnostics_without_home_object(hass: HomeAssistant) -> None:
     config_entry = SimpleNamespace(
-        entry_id="entry-1", title="Homematic IP HCU", data={}, options={}
+        subentries={}, entry_id="entry-1", title="Homematic IP HCU", data={}, options={}
     )
     client = MagicMock()
     client.state = {"devices": {}, "groups": {}}

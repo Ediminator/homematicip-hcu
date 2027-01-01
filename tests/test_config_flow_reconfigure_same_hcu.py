@@ -215,7 +215,7 @@ async def test_keep_tokens_to_different_hcu_aborts(
     """T1: E1 (keep tokens) aborts with different_hcu when the new host reports B."""
     entry = MockConfigEntry(
         domain=DOMAIN,
-        version=7,
+        version=8,
         unique_id=SGTIN_A,
         data={
             CONF_HOST: "192.0.2.10",
@@ -262,7 +262,7 @@ async def test_new_plugin_token_to_different_hcu_aborts(
     """T2: E2 (new plugin token) aborts with different_hcu and keeps old data."""
     entry = MockConfigEntry(
         domain=DOMAIN,
-        version=7,
+        version=8,
         unique_id=SGTIN_A,
         data={
             CONF_HOST: "192.0.2.10",
@@ -301,7 +301,7 @@ async def test_new_app_token_to_different_hcu_aborts(
     """T3: E3 (new app token) aborts with different_hcu and keeps old data."""
     entry = MockConfigEntry(
         domain=DOMAIN,
-        version=7,
+        version=8,
         unique_id=SGTIN_A,
         data={
             CONF_HOST: "192.0.2.10",
@@ -358,7 +358,7 @@ async def test_same_hcu_at_new_host_is_saved(
     is_app = exit_path == "e3"
     entry = MockConfigEntry(
         domain=DOMAIN,
-        version=7,
+        version=8,
         unique_id=SGTIN_A,
         data={
             CONF_HOST: "192.0.2.10",
@@ -413,7 +413,7 @@ async def test_same_hcu_at_new_host_checks_via_expected_transport(
     """Changed host with known SGTIN verifies via WS for Plugin and REST for App."""
     plugin_entry = MockConfigEntry(
         domain=DOMAIN,
-        version=7,
+        version=8,
         unique_id=SGTIN_A,
         data={
             CONF_HOST: "192.0.2.10",
@@ -437,7 +437,7 @@ async def test_same_hcu_at_new_host_checks_via_expected_transport(
 
     app_entry = MockConfigEntry(
         domain=DOMAIN,
-        version=7,
+        version=8,
         unique_id=SGTIN_A,
         data={
             CONF_HOST: "192.0.2.10",
@@ -488,7 +488,7 @@ async def test_unreadable_new_host_aborts(
     """T5: Unreadable new host or missing HCU id aborts with cannot_verify_hcu."""
     entry = MockConfigEntry(
         domain=DOMAIN,
-        version=7,
+        version=8,
         unique_id=SGTIN_A,
         data={
             CONF_HOST: "192.0.2.10",
@@ -537,7 +537,7 @@ async def test_app_user_unreadable_new_host_aborts(hass: HomeAssistant) -> None:
     """App User REST failure during reconfigure check aborts with cannot_verify_hcu."""
     entry = MockConfigEntry(
         domain=DOMAIN,
-        version=7,
+        version=8,
         unique_id=SGTIN_A,
         data={
             CONF_HOST: "192.0.2.10",
@@ -571,7 +571,7 @@ async def test_unchanged_host_is_not_checked(hass: HomeAssistant) -> None:
     """T6: Reconfigure with the same host skips the HCU identity check."""
     entry = MockConfigEntry(
         domain=DOMAIN,
-        version=7,
+        version=8,
         unique_id=SGTIN_A,
         data={
             CONF_HOST: "192.0.2.10",
@@ -607,7 +607,7 @@ async def test_unknown_hcu_id_is_not_checked(
 
     entry = MockConfigEntry(
         domain=DOMAIN,
-        version=7,
+        version=8,
         unique_id="192.0.2.10",
         data=data,
     )
@@ -630,7 +630,7 @@ async def test_known_id_from_running_entry(hass: HomeAssistant) -> None:
     """T8: Loaded entry with IP unique_id gets its known ID from running coordinator."""
     entry = MockConfigEntry(
         domain=DOMAIN,
-        version=7,
+        version=8,
         unique_id="192.0.2.10",
         data={
             CONF_HOST: "192.0.2.10",
@@ -673,7 +673,7 @@ async def test_known_id_from_stored_sgtin(
     """T9: Unloaded App entry with non-SGTIN unique_id uses stored CONF_HCU_SGTIN."""
     entry = MockConfigEntry(
         domain=DOMAIN,
-        version=7,
+        version=8,
         unique_id="192.0.2.10",
         data={
             CONF_HOST: "192.0.2.10",
@@ -706,7 +706,7 @@ async def test_no_reload_after_abort(hass: HomeAssistant) -> None:
     """T10: Aborting reconfigure does not trigger a config entry reload."""
     entry = MockConfigEntry(
         domain=DOMAIN,
-        version=7,
+        version=8,
         unique_id=SGTIN_A,
         data={
             CONF_HOST: "192.0.2.10",
@@ -767,7 +767,7 @@ async def test_dual_bridge_keep_tokens_uses_rest_and_unique_plugin_id(
     unique_pid = f"{PLUGIN_ID}.deadbe"
     entry = MockConfigEntry(
         domain=DOMAIN,
-        version=7,
+        version=8,
         unique_id=SGTIN_A,
         data={
             CONF_HOST: "192.0.2.10",
@@ -803,7 +803,7 @@ async def test_second_reconfigure_after_abort_succeeds(hass: HomeAssistant) -> N
     """Starting a second reconfigure flow after an abort succeeds for the same HCU."""
     entry = MockConfigEntry(
         domain=DOMAIN,
-        version=7,
+        version=8,
         unique_id=SGTIN_A,
         data={
             CONF_HOST: "192.0.2.10",
@@ -844,7 +844,7 @@ async def test_connect_timeout_aborts_with_cannot_verify_hcu(
     """R4: A hanging WebSocket connect triggers WEBSOCKET_CONNECT_TIMEOUT."""
     entry = MockConfigEntry(
         domain=DOMAIN,
-        version=7,
+        version=8,
         unique_id=SGTIN_A,
         data={
             CONF_HOST: "192.0.2.10",
@@ -887,7 +887,7 @@ async def test_lowercase_unique_id_aborts_on_different_hcu(
     """K3: A lower-case unique_id SGTIN is normalized and rejects a different HCU."""
     entry = MockConfigEntry(
         domain=DOMAIN,
-        version=7,
+        version=8,
         unique_id=SGTIN_A.lower(),
         data={
             CONF_HOST: "192.0.2.10",
@@ -919,7 +919,7 @@ async def test_lowercase_running_coordinator_id_matches_uppercase_new_host(
     """K5: A lower-case coordinator hcu_device_id matches upper-case new host ID."""
     entry = MockConfigEntry(
         domain=DOMAIN,
-        version=7,
+        version=8,
         unique_id="192.0.2.10",
         data={
             CONF_HOST: "192.0.2.10",
@@ -959,7 +959,7 @@ async def test_read_hcu_id_overall_timeout_aborts(
     is_app = auth_type == AUTH_TYPE_APP
     entry = MockConfigEntry(
         domain=DOMAIN,
-        version=7,
+        version=8,
         unique_id=SGTIN_A,
         data={
             CONF_HOST: "192.0.2.10",
@@ -1012,7 +1012,7 @@ async def test_reconfigure_plugin_only_removes_stored_sgtin(
     """Finding 6: Plugin-only E2 reconfigure removes stale CONF_HCU_SGTIN."""
     entry = MockConfigEntry(
         domain=DOMAIN,
-        version=7,
+        version=8,
         unique_id=SGTIN_A,
         data={
             CONF_HOST: "192.0.2.10",
@@ -1042,7 +1042,7 @@ async def test_reconfigure_temporary_client_ignores_plugin_requests(
     """Finding 2: Temporary Plugin WS client does not answer PLUGIN_STATE_REQUEST or DISCOVER_REQUEST."""
     entry = MockConfigEntry(
         domain=DOMAIN,
-        version=7,
+        version=8,
         unique_id=SGTIN_A,
         data={
             CONF_HOST: "192.0.2.10",
